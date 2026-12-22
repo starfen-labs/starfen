@@ -60,7 +60,8 @@ pub const ID: &str = "personal";
 static ABOUT: About = About {
     id: ID,
     owned_by: "starfen",
-    name: "Personal Agent",
+    // Until it has a name of its own in `IDENTITY.md`.
+    name: "Starfen",
     instructions: SOUL,
     resume: "",
     permissions: &[Mode::new(
