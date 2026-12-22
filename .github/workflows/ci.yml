@@ -13,6 +13,14 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  server:
+    name: Server
+    uses: $/.github/workflows/check-server.yml
+
+  dependencies:
+    name: Dependencies
+    uses: $/.github/workflows/check-dependencies.yml
+
   workflows:
     name: Workflows
     uses: $/.github/workflows/check-workflows.yml
@@ -28,7 +36,7 @@ jobs:
   # The one check that main's protection requires. A part that was skipped counts as passed.
   passed:
     name: Passed
-    needs: [workflows, lint, scenarios]
+    needs: [server, dependencies, workflows, lint, scenarios]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:

@@ -1,0 +1,79 @@
+[package]
+name = "starfen"
+version = "0.1.0"
+edition = "2024"
+description = "The Starfen server"
+license = "MIT"
+repository = "https://github.com/starfen-labs/starfen"
+publish = false
+default-run = "starfen"
+
+# Programs that stand in for others in the tests, found there by `CARGO_BIN_EXE_<name>`.
+[[bin]]
+name = "stand-in-claude"
+path = "tests/stand-ins/claude.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "stand-in-lima"
+path = "tests/stand-ins/lima.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "stand-in-service"
+path = "tests/stand-ins/service.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "stand-in-tailscale"
+path = "tests/stand-ins/tailscale.rs"
+test = false
+doc = false
+
+[dependencies]
+anyhow = "1"
+aws-lc-rs = "1"
+axum = { version = "0.8", features = ["macros", "multipart", "ws"] }
+base64 = "0.22"
+clap = { version = "4", features = ["derive", "env"] }
+cronexpr = "2"
+flate2 = "1"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+getrandom = "0.4"
+httpdate = "1"
+jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
+jsonwebtoken = { version = "12", default-features = false, features = ["aws_lc_rs"] }
+lopdf = { version = "0.48", default-features = false }
+percent-encoding = "2"
+png = "0.18"
+qrcode = { version = "0.15", default-features = false, features = ["std"] }
+reqwest = { version = "0.13", default-features = false, features = ["form", "gzip", "http2", "json", "rustls", "system-proxy"] }
+rmcp = { version = "3.15", default-features = false, features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest"] }
+rusqlite = { version = "0.44", features = ["bundled", "serde_json"] }
+rustix = { version = "1", features = ["fs", "process", "system"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.11"
+shlex = "2"
+subtle = "2"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+tower-http = { version = "0.7", default-features = false, features = ["fs"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["ansi", "fmt"] }
+
+[dev-dependencies]
+http-body-util = "0.1"
+scenarios = { path = "../scenarios" }
+tempfile = "3"
+tokio = { version = "1", features = ["test-util"] }
+tower = { version = "0.5", features = ["util"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+# Pictures and checksums take far too long without this, also while developing.
+[profile.dev.package."*"]
+opt-level = 2
