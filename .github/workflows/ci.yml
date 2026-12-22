@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  workflows:
+    name: Workflows
+    uses: $/.github/workflows/check-workflows.yml
+
+  lint:
+    name: Lint
+    uses: $/.github/workflows/check-lint.yml
+
+  # The one check that main's protection requires. A part that was skipped counts as passed.
+  passed:
+    name: Passed
+    needs: [workflows, lint]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - if: >-
+          contains(needs.*.result, 'failure') ||
+          contains(needs.*.result, 'cancelled')
+        run: exit 1

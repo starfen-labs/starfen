@@ -1,0 +1,6 @@
+{
+  "extraKnownMarketplaces": {
+    "starfen-labs": { "source": { "source": "github", "repo": "starfen-labs/skills" } }
+  },
+  "enabledPlugins": { "starfen@starfen-labs": true }
+}

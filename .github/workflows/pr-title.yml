@@ -1,0 +1,12 @@
+name: PR title
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions: {}
+
+jobs:
+  title:
+    # The organization's own check, kept on main.
+    uses: starfen-labs/.github/.github/workflows/pr-title.yml@main # zizmor: ignore[unpinned-uses]
