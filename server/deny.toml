@@ -18,6 +18,8 @@ allow = ["Apache-2.0", "BSD-3-Clause", "ISC", "MIT", "Unicode-3.0", "Zlib"]
 [bans]
 multiple-versions = "allow"
 wildcards = "deny"
+# The scenarios that tests take words from are a folder here, with no version.
+allow-wildcard-paths = true
 
 [sources]
 unknown-registry = "deny"
