@@ -45,7 +45,7 @@ use crate::{
     },
 };
 use backups::Backups;
-use clock::{Plans, TIDY};
+use clock::{Plans, TIDY, When};
 use connections::Connections;
 use files::{Files, IDENTITY, SOUL, USER};
 use providers::{Callback, Providers, Sources};
@@ -236,6 +236,7 @@ impl Personal {
                 "title": one.title,
                 "task": task,
                 "when": one.when.say(),
+                "at": one.when.daily_at().filter(|_| one.id == TIDY),
                 "on": one.on,
                 "built_in": one.id == TIDY,
                 "next": one.next,
@@ -263,7 +264,7 @@ impl Personal {
     }
 
     /// Change what's in `patch`, and leave the rest, as in RFC 7396. There are the `settings`, and
-    /// the `automations` by ID. Those can be switched `on` or off, or taken away.
+    /// the `automations` by ID: switched `on` or off, taken away, or for the tidy, moved `at`.
     pub fn change(&self, patch: Value) -> Result<()> {
         let Value::Object(mut patch) = patch else {
             return Err(Invalid::new("settings", "This must be an object.").into());
@@ -279,6 +280,22 @@ impl Personal {
             changed??;
         }
         if let Some(Value::Object(automations)) = automations {
+            let mut daily = None;
+            for (id, change) in &automations {
+                let Some(at) = change.get("at") else {
+                    continue;
+                };
+                if id != TIDY {
+                    let message = "Only the tidy's time can be changed.";
+                    return Err(Invalid::new("automations", message).into());
+                }
+                let text = at.as_str().map_or_else(|| at.to_string(), str::to_owned);
+                let Some(when) = When::daily(&text) else {
+                    let message = format!("'{text}' isn't a time of day like 03:00.");
+                    return Err(Invalid::new("automations", message).into());
+                };
+                daily = Some(when);
+            }
             self.change_plans(|plans| {
                 for (id, change) in automations {
                     if change.is_null() && id != TIDY {
@@ -286,8 +303,17 @@ impl Personal {
                         continue;
                     }
                     let found = plans.automations.iter_mut().find(|one| one.id == id);
-                    if let Some(one) = found {
-                        one.switch(change["on"] == true);
+                    let Some(one) = found else {
+                        continue;
+                    };
+                    if let Some(on) = change["on"].as_bool() {
+                        one.switch(on);
+                    }
+                    if id == TIDY
+                        && let Some(when) = daily.take()
+                    {
+                        one.next = when.next(now()).ok().flatten();
+                        one.when = when;
                     }
                 }
             })?;

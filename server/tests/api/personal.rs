@@ -3,7 +3,7 @@
 use std::{fs, path::PathBuf, sync::Arc, time::Duration};
 
 use axum::http::StatusCode;
-use jiff::ToSpan;
+use jiff::{Timestamp, ToSpan};
 use scenarios::scenario;
 use serde_json::{Value, json};
 use starfen::objects::here;
@@ -402,6 +402,45 @@ async fn it_remembers_and_plans() {
         )
         .await;
     assert!(agent["automations"].get(id).is_none());
+}
+
+#[tokio::test]
+async fn the_user_chooses_when_it_tidies_up() {
+    let (_openai, server) = ready().await;
+    let tidy = async |change: Value| {
+        let body = json!({ "automations": { "tidy": change } });
+        server.post("/v1/models/personal", body).await
+    };
+    let (_, agent) = server.get("/v1/models/personal").await;
+    assert_eq!(agent["automations"]["tidy"]["at"], "04:30");
+
+    let (status, agent) = tidy(json!({ "at": "3:05" })).await;
+    assert_eq!(status, StatusCode::OK, "{agent}");
+    let (_, agent) = server.get("/v1/models/personal").await;
+    let moved = &agent["automations"]["tidy"];
+    assert_eq!(
+        (&moved["at"], &moved["when"]),
+        (&json!("03:05"), &json!("Every day at 3:05"))
+    );
+    assert_eq!(moved["on"], true, "{moved}");
+    let next = Timestamp::from_second(moved["next"].as_i64().unwrap()).unwrap();
+    let next = next.to_zoned_datetime(here().time_zone().clone());
+    assert_eq!((next.hour(), next.minute()), (3, 5));
+
+    // Only to a time of day, and only that one.
+    for at in ["25:00", "noon", ""] {
+        let (status, error) = tidy(json!({ "at": at })).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    }
+    let body = json!({ "automations": { "other": { "at": "03:00" } } });
+    let (status, error) = server.post("/v1/models/personal", body).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+
+    // Switched off, it keeps its time.
+    tidy(json!({ "on": false })).await;
+    let (_, agent) = server.get("/v1/models/personal").await;
+    assert_eq!(agent["automations"]["tidy"]["on"], false);
+    assert_eq!(agent["automations"]["tidy"]["at"], "03:05");
 }
 
 #[tokio::test]

@@ -2,7 +2,10 @@
 //! anything waking it starts again, so there's no heartbeat, and the clock asks no model.
 
 use cronexpr::{FallbackTimezoneOption, MakeTimestamp, ParseOptions, parse_crontab_with};
-use jiff::{Timestamp, civil::DateTime};
+use jiff::{
+    Timestamp,
+    civil::{DateTime, Time},
+};
 use serde::{Deserialize, Serialize};
 
 use super::settings::Settings;
@@ -156,6 +159,35 @@ impl When {
             Self::At(_) => "Once".into(),
         }
     }
+
+    /// Every day at a time such as 03:00.
+    pub fn daily(at: &str) -> Option<Self> {
+        let time = time_of_day(at)?;
+        Some(Self::Cron(format!(
+            "{} {} * * *",
+            time.minute(),
+            time.hour()
+        )))
+    }
+
+    /// The time of one that comes every day, such as 04:30.
+    pub fn daily_at(&self) -> Option<String> {
+        let Self::Cron(cron) = self else {
+            return None;
+        };
+        let parts: Vec<_> = cron.split_whitespace().collect();
+        let [minute, hour, "*", "*", "*"] = parts[..] else {
+            return None;
+        };
+        let time = time_of_day(&format!("{hour}:{minute}"))?;
+        Some(time.strftime("%H:%M").to_string())
+    }
+}
+
+/// A time of day such as 03:00.
+fn time_of_day(at: &str) -> Option<Time> {
+    let (hour, minute) = at.trim().split_once(':')?;
+    Time::new(hour.parse().ok()?, minute.parse().ok()?, 0, 0).ok()
 }
 
 /// The usual ones, such as `0 8 * * 1-5`.
