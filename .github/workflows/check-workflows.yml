@@ -1,0 +1,20 @@
+name: Check workflows
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: actionlint, zizmor
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      # actionlint 1.7.12 doesn't know GitHub's `$/` for this repository yet.
+      - run: uvx --from actionlint-py==1.7.12.25 actionlint -ignore 'reusable workflow call "\$/'
+      - run: uvx zizmor==1.33.1 .github/workflows
