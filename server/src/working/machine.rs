@@ -1,0 +1,331 @@
+//! What the user decided about the agents on this computer: which there are, who takes work, the
+//! shared folder, what's blocked, and the time zone. In `machine.json`, read when Starfen starts.
+
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+};
+
+use anyhow::Result;
+use jiff::tz::TimeZone;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::{
+    agent::{About, Permissions},
+    expand,
+};
+use crate::{
+    config::{load, patched},
+    objects::{Invalid, Metadata, choose_zone, zone_called},
+};
+
+/// How much given work the user can allow at the same time.
+const MOST: usize = 10;
+
+/// How deep to look for a folder by its name, and in how many folders at each depth.
+const DEPTH: usize = 3;
+const WIDTH: usize = 3_000;
+
+/// Folders that nobody means, and with far too much in them.
+const CLUTTER: [&str; 3] = ["node_modules", "target", "Library"];
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(default)]
+pub struct Machine {
+    /// By the IDs of the agents.
+    pub agents: BTreeMap<String, Rules>,
+    /// The folders of the user that given work can go into, with all that's inside. Other work only
+    /// gets new ones.
+    pub folders: Vec<PathBuf>,
+    /// How much given work can go on at the same time.
+    pub at_once: usize,
+    /// The folder that the user shares. Clients can change everything in it.
+    pub shared: Option<PathBuf>,
+    /// What clients can't get to in any way, with all that's inside. `None` is what Starfen blocks by
+    /// itself.
+    pub blocked: Option<Vec<PathBuf>>,
+    /// The user's time zone, such as `Asia/Taipei`. Without that, it's this computer's own.
+    pub time_zone: Option<String>,
+}
+
+/// What the user decided about one agent.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(default)]
+pub struct Rules {
+    /// Whether anyone can use it.
+    pub on: bool,
+    /// Whether it takes work from other agents.
+    pub led: bool,
+    /// What it may do without asking the user when it has such work.
+    pub permissions: Permissions,
+    /// The model that everything new with it begins with, and how much it should think. `None`
+    /// leaves that to the agent.
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    /// What it's good at, in the user's words.
+    pub about: String,
+}
+
+impl Default for Machine {
+    fn default() -> Self {
+        Self {
+            agents: BTreeMap::new(),
+            folders: Vec::new(),
+            at_once: 3,
+            shared: None,
+            blocked: None,
+            time_zone: None,
+        }
+    }
+}
+
+impl Default for Rules {
+    fn default() -> Self {
+        Self {
+            on: true,
+            led: false,
+            permissions: Permissions::default(),
+            model: None,
+            effort: None,
+            about: String::new(),
+        }
+    }
+}
+
+impl Machine {
+    pub fn rules(&self, agent: &str) -> Rules {
+        self.agents.get(agent).cloned().unwrap_or_default()
+    }
+
+    /// Something new with an agent begins with the model that the user chose for it, and thinks as
+    /// much as they chose. What's in the metadata by then counts more.
+    pub fn begin(&self, metadata: &mut Metadata) {
+        let is_new = metadata.get("session").is_none() && metadata.get("model").is_none();
+        let Some(agent) = metadata.get("agent").filter(|_| is_new) else {
+            return;
+        };
+        let Rules { model, effort, .. } = self.rules(agent);
+        metadata.set("model", model);
+        if metadata.get("effort").is_none() {
+            metadata.set("effort", effort);
+        }
+    }
+
+    /// Change only what's in `patch`, as in RFC 7396. `agents` are those that Starfen can run.
+    pub fn patch(&self, patch: Value, agents: &[&About]) -> Result<Self, Invalid> {
+        let invalid = |message: String| Invalid::new("machine", message);
+        let mut new: Self = patched(self, patch).map_err(|error| invalid(format!("{error}.")))?;
+        for (id, rules) in &new.agents {
+            let Some(about) = agents.iter().find(|about| about.id == id) else {
+                // Another version of Starfen may know this one.
+                if self.agents.contains_key(id) {
+                    continue;
+                }
+                return Err(invalid(format!(
+                    "Starfen can't run an agent called '{id}'."
+                )));
+            };
+            let modes = about.permissions;
+            if !modes.iter().any(|mode| mode.id == rules.permissions) {
+                let modes: Vec<_> = modes.iter().map(|mode| mode.id.id()).collect();
+                let modes = modes.join(", ");
+                return Err(invalid(format!(
+                    "The 'permissions' of {} are one of {modes}.",
+                    about.name
+                )));
+            }
+        }
+        let mut folders = Vec::new();
+        for folder in &new.folders {
+            let place = whole(folder);
+            check_folder(&place, self.folders.contains(&place))?;
+            if !folders.contains(&place) {
+                folders.push(place);
+            }
+        }
+        new.folders = folders;
+        if let Some(shared) = new.shared.take() {
+            let place = whole(&shared);
+            check_folder(&place, self.shared.as_ref() == Some(&place))?;
+            new.shared = Some(place);
+        }
+        if let Some(blocked) = &mut new.blocked {
+            let mut places = Vec::new();
+            for place in blocked.iter().map(|one| whole(one)) {
+                if !place.is_absolute() {
+                    let place = place.display();
+                    return Err(invalid(format!("'{place}' isn't a whole path.")));
+                }
+                if !places.contains(&place) {
+                    places.push(place);
+                }
+            }
+            *blocked = places;
+        }
+        if !(1..=MOST).contains(&new.at_once) {
+            return Err(invalid(format!("'at_once' is a number from 1 to {MOST}.")));
+        }
+        if let Some(name) = &new.time_zone {
+            let zone = zone_called(name)?;
+            new.time_zone = zone.iana_name().map(str::to_owned);
+        }
+        Ok(new)
+    }
+
+    /// The time zone that the user chose, if they did.
+    pub fn zone(&self) -> Option<TimeZone> {
+        let name = self.time_zone.as_deref()?;
+        zone_called(name).ok()
+    }
+
+    /// The folder that's meant, if given work can go there. Its name is enough, because people say
+    /// that and not where it is.
+    pub fn find(&self, wanted: &str) -> Result<PathBuf, Invalid> {
+        let invalid = |message: String| Err(Invalid::new("folder", message));
+        let open = self
+            .folders
+            .iter()
+            .filter_map(|one| one.canonicalize().ok());
+        let open: Vec<_> = open.collect();
+        let all = list(&self.folders);
+        if open.is_empty() {
+            return invalid(
+                "The user didn't open any of their folders for such work. Without 'folder', it \
+                 gets a new one."
+                    .into(),
+            );
+        }
+        let path = expand(wanted);
+        if path.is_absolute() {
+            let place = path.canonicalize().ok().filter(|place| place.is_dir());
+            let Some(place) = place else {
+                return invalid(format!("There is no folder '{wanted}'."));
+            };
+            if !open.iter().any(|one| place.starts_with(one)) {
+                return invalid(format!(
+                    "The user didn't open '{wanted}' for such work, only: {all}."
+                ));
+            }
+            return Ok(place);
+        }
+        let mut level = open.clone();
+        for _ in 0..=DEPTH {
+            level.sort();
+            level.dedup();
+            level.truncate(WIDTH);
+            let found: Vec<_> = level.iter().filter(|one| is_called(one, wanted)).collect();
+            match &found[..] {
+                [] => {}
+                [only] => return Ok((*only).clone()),
+                several => {
+                    let several = list(several);
+                    return invalid(format!(
+                        "More than one folder is called that. Write the whole path: {several}."
+                    ));
+                }
+            }
+            level = level.iter().flat_map(|one| inside(one)).collect();
+        }
+        let names = open.iter().flat_map(|one| inside(one));
+        let names = names.filter_map(|one| Some(one.file_name()?.to_string_lossy().into_owned()));
+        let names: Vec<_> = names.take(60).collect();
+        invalid(format!(
+            "There is no folder '{wanted}' in {all}. These are there: {}.",
+            names.join(", ")
+        ))
+    }
+}
+
+/// Follow the time zone that the user chose, before anything else looks at the clock. `home` is the
+/// folder that holds everything Starfen keeps.
+pub fn follow_zone(home: &Path) -> Result<()> {
+    let machine: Machine = load(&home.join(super::MACHINE))?;
+    choose_zone(machine.zone());
+    Ok(())
+}
+
+/// A path as it's meant, and without a slash at the end.
+fn whole(path: &Path) -> PathBuf {
+    expand(&path.to_string_lossy()).components().collect()
+}
+
+/// A folder has to be there. But one that the user chose before and that's gone by now is no reason
+/// to refuse something else.
+fn check_folder(folder: &Path, is_known: bool) -> Result<(), Invalid> {
+    if is_known || (folder.is_absolute() && folder.is_dir()) {
+        return Ok(());
+    }
+    let folder = folder.display();
+    let message = format!("There is no folder '{folder}' on this computer.");
+    Err(Invalid::new("machine", message))
+}
+
+/// Whether this is the name of a folder, or the end of its path.
+fn is_called(folder: &Path, name: &str) -> bool {
+    let name = name.trim_matches('/').to_lowercase();
+    let path = folder.to_string_lossy().to_lowercase();
+    path.strip_suffix(&*name)
+        .is_some_and(|rest| rest.ends_with('/'))
+}
+
+/// The folders in a folder. Links don't count, because they could lead anywhere.
+fn inside(folder: &Path) -> Vec<PathBuf> {
+    let entries = fs::read_dir(folder).into_iter().flatten().flatten();
+    let folders = entries.filter(|entry| {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let is_folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
+        is_folder && !name.starts_with('.') && !CLUTTER.contains(&&*name)
+    });
+    let mut folders: Vec<_> = folders.map(|entry| entry.path()).collect();
+    folders.sort();
+    folders
+}
+
+fn list(folders: &[impl AsRef<Path>]) -> String {
+    let folders = folders.iter().map(|one| one.as_ref().display().to_string());
+    folders.collect::<Vec<_>>().join(", ")
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn a_folder_is_found_by_its_name_but_only_where_work_can_go() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().canonicalize().unwrap();
+        for folder in [
+            "code/shop/web",
+            "code/blog/web",
+            "code/blog/.git",
+            "private",
+        ] {
+            fs::create_dir_all(home.join(folder)).unwrap();
+        }
+        let none = Machine::default();
+        assert!(none.find("shop").is_err());
+
+        let machine = none.patch(json!({ "folders": [home.join("code/")] }), &[]);
+        let machine = machine.unwrap();
+        let shop = home.join("code/shop");
+        for wanted in ["shop", "Shop", "code/shop/", &shop.to_string_lossy()] {
+            assert_eq!(machine.find(wanted).unwrap(), shop, "{wanted}");
+        }
+        assert_eq!(machine.find("shop/web").unwrap(), shop.join("web"));
+        let outside = [home.join("private"), home.join("code/../private")];
+        for wanted in outside.iter().map(|one| one.to_str().unwrap()) {
+            let why = machine.find(wanted).unwrap_err().message;
+            assert!(why.contains("didn't open"), "{why}");
+        }
+        let why = machine.find("web").unwrap_err().message;
+        assert!(why.contains("More than one"), "{why}");
+        for unknown in ["private", "op", ".git"] {
+            let why = machine.find(unknown).unwrap_err().message;
+            assert!(why.contains("These are there: blog, shop."), "{why}");
+        }
+    }
+}
