@@ -94,10 +94,6 @@ mod tests {
         let mode = fs::metadata(&path).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
 
-        // A second server would take the first one's place without anyone noticing.
-        let error = Owners::listen(&path).err().unwrap().to_string();
-        assert!(error.contains("already running"), "{error}");
-
         // The same user gets through.
         let mut client = UnixStream::connect(&path).await.unwrap();
         let (mut server, _) = owners.accept().await;
@@ -105,6 +101,11 @@ mod tests {
         let mut heard = [0; 5];
         server.read_exact(&mut heard).await.unwrap();
         assert_eq!(&heard, b"hello");
+
+        // A second server would take the first one's place without anyone noticing. On Linux, its
+        // look counts as a connection of the owner, so it comes after the one above.
+        let error = Owners::listen(&path).err().unwrap().to_string();
+        assert!(error.contains("already running"), "{error}");
 
         // What a server left behind when it ended makes way for the next one.
         drop((owners, server, client));
