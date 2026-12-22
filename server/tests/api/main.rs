@@ -40,6 +40,7 @@ async fn wrong_addresses_and_methods_are_refused() {
 async fn models_are_the_agents_on_this_computer() {
     let server = Server::start();
     let (_, models) = server.get("/v1/models").await;
+    assert_eq!(models["data"][0]["name"], "Starfen", "{models}");
     assert_eq!(models["data"][1]["id"], "claude-code");
 
     // It knows where it worked before.
