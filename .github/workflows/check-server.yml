@@ -12,7 +12,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        os: [macos-latest, ubuntu-latest]
+        # macOS comes back with a runner of our own: GitHub's hosted ones weren't to be had.
+        os: [ubuntu-latest]
     defaults:
       run:
         working-directory: server
