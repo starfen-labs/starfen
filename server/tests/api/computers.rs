@@ -754,6 +754,10 @@ async fn a_computer_gets_what_an_older_starfen_did_not_put_in() {
 }
 
 #[tokio::test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "folders for tests are in /tmp there, which a computer has itself"
+)]
 async fn a_computer_sees_the_folders_that_the_user_chose() {
     let (_openai, server, _screen, path) = with_computer().await;
     // The files are where Starfen keeps them. Folders that the user chooses are where they really
