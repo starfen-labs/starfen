@@ -1,0 +1,254 @@
+# Mia plans a trip to the sea with Leo: her folders and files, and what she and the agents say.
+
+[folders]
+project = "trip"
+site = "site"
+photos = "photos"
+
+[files]
+plan = "plan.txt"
+note = "notes.md"
+page = "map.html"
+tickets = "tickets.pdf"
+sheet = "Hotels.xlsx"
+# What someone renamed that sheet to.
+renamed = "Draft hotels.xlsx"
+# A picture as a phone names it, with a space and dots.
+photo = "Sea 09.10.png"
+# A picture on a web page.
+picture = "beach.jpg"
+# Files in her shared folder: among her photos, deeper in one year of them, in her papers, in a
+# folder with a space, at the top, and outside of all that.
+sea = "sea.txt"
+hill = "hill.txt"
+tax = "tax.txt"
+list = "list.txt"
+top = "top.txt"
+outside = "outside.txt"
+# A secret, a new file, where one goes, a link, and a file that isn't there.
+secret = "key.txt"
+new = "new.txt"
+moved = "moved.txt"
+link = "link.txt"
+missing = "nowhere.txt"
+# Files that are moved onto each other, and the names they're moved to.
+several = ["one.txt", "two.txt", "three.txt"]
+target = "1.txt"
+other_target = "1.md"
+
+[chat]
+answer = "The north beach is closer."
+dismiss = "Never mind."
+# What Starfen tells an agent between the user's words, and what was said before, in short.
+note = "Mia is back home."
+other_note = "It rains at the sea."
+summary = "They planned the trip."
+other_summary = "They booked the train."
+# How an agent begins to look, what Mia asks about herself, and what it remembers.
+look = "Let me look."
+memory_question = "What tea do I like?"
+memory_answer = "You like green tea."
+# How she asks again, or whether it's there, and how it answers that.
+again = "And now?"
+hello = "Are you there?"
+here = "I'm here."
+# Something for later, what the agent says to that, and what it finds then.
+later = "Look for train news in two seconds."
+will = "I will."
+nothing_new = "No news about the train."
+# What she asks about herself that it doesn't know yet, what she tells it, and what it says then.
+name_question = "What's my name?"
+name_answer = "It's Mia."
+unknown = "I don't know it yet."
+# A question on the side, and its answer.
+aside = "What's a good name for the trip?"
+aside_answer = "Sea days."
+# Something to watch, what the agent sees, and what it says after another model helped.
+watch = "Keep an eye on the weather."
+seen = "The sea is calm."
+helped = "Claude looked for it."
+# Why a model stopped its answer.
+stopped = "It's about weapons."
+# What she asks about her notes, what the agent finds, and what she wants written down.
+notes_question = "What's in my notes?"
+found = "There's one."
+note_this = "We need sunscreen."
+note_more = "And a hat."
+# What Mia and her agent say as it hands the site to a Working Agent, and follows that work.
+nobody = "Nobody can build it now."
+delegate = "Have Claude Code build the trip site."
+on_it = "It's on it."
+told = "I told it."
+built = "The trip site is done."
+pass_on = "Tell it to add the hotels."
+done_too = "That's done too."
+longer = "And what takes longer?"
+look_at = "Look at the trip site."
+yes = "Yes, do it."
+needs_you = "It needs you."
+looked = "It looked around."
+try_all = "Try all you can."
+none_works = "None of that works."
+twice = "Do it twice."
+one_will_do = "One has to do."
+once_more = "Once more."
+know = "I know."
+how_far = "How far is it?"
+# What she and her agent say while it uses a computer for her.
+computers = "Which computers are there?"
+time_there = "What time is it there?"
+waiting = "I'm waiting for you."
+click = "Click on it."
+mail = "Look at my mail."
+see = "I see."
+how_going = "How is it going?"
+still_runs = "It still runs."
+now_done = "Now it's done."
+get_it = "Get it."
+on_its_way = "It's on its way."
+arrived = "It's here."
+all_right = "All right."
+take_time = "It can take its time."
+waits_for_you = "It waits for you."
+book = "Book a room."
+# How her Personal Agent and she first meet, and what she asks of it then.
+greeting = "Hello! What's your name?"
+nice = "Nice to meet you."
+morning_news = "Tell me the news each morning."
+still_there = "Still there?"
+other_one = "Use the other one."
+got_it = "Got it."
+cant = "I can't."
+try_that = "Try that."
+playful = "Be more playful from now on."
+pleasure = "With pleasure!"
+should_move = "Should I move?"
+like_tea = "I like tea."
+keep_in_mind = "I'll keep that in mind."
+separately = "I'll plan it separately."
+tidy_tonight = "Tidy up tonight at 11."
+remind_tea = "Remind me of my tea in two seconds."
+# What she asks about earlier words, and what it says. A search finds `café` in the answer.
+which_tea = "Which tea should I drink?"
+tea_answer = "Green tea it is. Or a café au lait."
+asked_before = "Did I ask that before?"
+what_said = "And what did you say?"
+# What she asks for by a skill, and how she teaches it one.
+heres_tea = "Here's your tea."
+remember_report = "Remember how to report."
+learned = "I know how to do that now."
+even_shorter = "Even shorter."
+# What she says while it answers, and what it says to that.
+let_me_see = "Let me see."
+count_long = "I like tea. Count to a hundred."
+dont_write = "Wait, don't write that down."
+wont = "Fine, I won't."
+from_three = "From three."
+go_on = "Go on."
+# What Mia adds while an agent works, and why she says no to a command.
+more = "Book the train too."
+# What Mia asks an agent about her files.
+question = "What's in the trip folder?"
+refusal = "Not in my photos."
+
+[now]
+# How things stand at three times of the task, as Starfen tells the agent, and what's planned.
+before = "Mia is at home."
+during = "Mia is on the train."
+after = "Mia is at the sea."
+plans = "The train leaves at nine."
+
+[skill]
+# What a skill is for. Another one that the agent writes, and what it says, shorter, and longer.
+use = "Use this to pack."
+report = "Use this to report."
+brief = "Be brief."
+briefer = "Be very brief."
+long = "Be long."
+# Something Mia taught her agent: its name, what it's for, how it starts, and one more file.
+name = "packing"
+about = "How to pack for \"the sea\""
+first = "Roll the towels."
+more = "list.md"
+
+[choice]
+# A question with choices, as an agent asks it, what it offers, and how the user answers.
+question = "Which beach?"
+options = ["North", "South"]
+answer = "North\n\nor south"
+
+[page]
+# A page that a computer shows: its title and its address.
+title = "Hotels by the sea"
+url = "https://hotels.example.com/"
+
+[work]
+# What Mia wrote about a Working Agent, the title of the work she gives it, and what she tells it.
+about = "Best at web pages."
+title = "The trip site"
+news = "The hotels are in."
+# What it says as it builds the site: a thought, an answer, and the ends of two steps, of one that
+# ran on its own, of a wait for more, and of a nap.
+thought = "Let me look at the map."
+answer = "The map is ready."
+both_done = "Both pages are built."
+finished = "The build is done."
+listening = "I'm listening."
+awake = "I'm back."
+# What it asks a helper of its own, and its notes when it shortens its past.
+subtask = "Find the hotels."
+summary = "We looked at the trip folder."
+
+[commands]
+# Commands that Mia gave Claude Code: one with a hint, one with another name too.
+first = "book"
+first_about = "Books the hotel."
+first_hint = "<date>"
+second = "pack"
+second_about = "Makes a packing list."
+second_alias = "list"
+
+[thoughts]
+# What an agent thinks before it answers, one thought after the other.
+matters = "That matters."
+any = "Is there any?"
+more = "What else?"
+first = "I can't say."
+second = "It's not in my notes."
+third = "So I ask."
+recall = "What do I know?"
+hand_over = "That's one for Claude."
+need = "I need to know."
+
+[memory]
+# What Mia's agent remembers of her days. A search for `interview` finds the first four.
+event = "The interview moved to Wednesday"
+forget = "Forget the interview"
+event_question = "What should I bring to the interview on Wednesday?"
+event_query = "Wednesday interview"
+which_next = "Which interview comes next?"
+that_day = "A friend recommended a book that day."
+what_happened = "What happened that day?"
+too = "Emma, too."
+# What it knows about her, what its soul says, and its summaries of earlier talks.
+likes = "Likes tea"
+soul = "Talks like a pirate."
+summary = "They asked about tea."
+three_times = "Tea, three times."
+about_tea = "It was about tea."
+
+[plans]
+# What Mia's agent plans for itself: to look for news, to tidy up, and to remind her of her tea.
+news = "Look for news."
+tidy_title = "Tidy up"
+tidy = "Tidy up now."
+remind = "Remind them."
+want_tea = "They want tea."
+tea_ready = "Your tea is ready."
+make_tea = "Make tea."
+
+[count]
+# Counting, as a model says it in pieces.
+first = "One two"
+second = "Three four"
+whole = "One two three"

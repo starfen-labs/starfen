@@ -1,0 +1,16 @@
+# Mia owns the computer that Starfen runs on. A model can play her by `about` and `writes`.
+name = "Mia"
+# What she'd rather be called, once her agent knows her.
+nickname = "Mimi"
+about = "A designer. She likes green tea, and plans a trip to the sea with Leo."
+writes = "Short and friendly. Often forgets times."
+email = "mia@example.com"
+work_email = "mia.work@example.com"
+home = "/Users/mia"
+mac = "mias-mac.example.ts.net"
+
+# What her agent learns about her, and what changes.
+lives = "Lives in Taipei."
+fact = "The dentist is on Friday."
+fact_changed = "The dentist is on Monday."
+event = "Dentist."
