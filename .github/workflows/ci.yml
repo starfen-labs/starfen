@@ -21,10 +21,14 @@ jobs:
     name: Lint
     uses: $/.github/workflows/check-lint.yml
 
+  scenarios:
+    name: Scenarios
+    uses: $/.github/workflows/check-scenarios.yml
+
   # The one check that main's protection requires. A part that was skipped counts as passed.
   passed:
     name: Passed
-    needs: [workflows, lint]
+    needs: [workflows, lint, scenarios]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
