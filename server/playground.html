@@ -3803,6 +3803,7 @@ function drawSelf() {
       const isOnce = one.when === "Once" && one.next;
       const row = fold(`plan-${id}`, one.title, isOnce ? moment(one.next) : one.when, toggle(`plan-${id}-on`, one.title, one.on, (on) => tune({ automations: { [id]: { on } } })),
         el("p", {}, one.task),
+        one.at && line("At", el("input", { type: "time", value: one.at, "aria-label": "Time of day", "data-key": `plan-${id}-at`, onchange: ({ target }) => target.value && tune({ automations: { [id]: { at: target.value } } }) })),
         (one.last || (one.on && one.next && !isOnce)) && el("p", {}, [one.last && `Last time: ${moment(one.last)}`, one.on && one.next && !isOnce && `Next time: ${moment(one.next)}`].filter(Boolean).join("\n")),
         !one.built_in && sure("Delete", () => tune({ automations: { [id]: null } })));
       row.toggleAttribute("data-off", !one.on);
