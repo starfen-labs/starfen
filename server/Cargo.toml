@@ -37,7 +37,7 @@ doc = false
 anyhow = "1"
 aws-lc-rs = "1"
 axum = { version = "0.8", features = ["macros", "multipart", "ws"] }
-base64 = "0.22"
+base64 = "0.23"
 clap = { version = "4", features = ["derive", "env"] }
 cronexpr = "2"
 flate2 = "1"
