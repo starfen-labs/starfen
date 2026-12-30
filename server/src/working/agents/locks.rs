@@ -4,6 +4,7 @@
 use std::{
     collections::HashMap,
     fs,
+    io::{ErrorKind, Read},
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     process::Command,
@@ -11,6 +12,10 @@ use std::{
 
 /// All locks on Linux, one in each line.
 const LOCKS: &str = "/proc/locks";
+/// What one read asks for. Linux gives a page of the list at most, as it was at one moment.
+const PIECE: usize = 1 << 16;
+/// A first read of half a page. Every piece after it begins at other locks than it would otherwise.
+const HALF: usize = 1 << 11;
 
 /// Whether a program has the lock of a file. This takes far less than finding out which one.
 #[cfg(target_os = "macos")]
@@ -35,7 +40,7 @@ pub fn is_held(file: &Path) -> bool {
 
 #[cfg(not(target_os = "macos"))]
 pub fn is_held(file: &Path) -> bool {
-    holder(&fs::read_to_string(LOCKS).unwrap_or_default(), file).is_some()
+    !holders_in(all, &[file]).is_empty()
 }
 
 /// The programs that have the locks of these files. On a Mac, this starts a program itself.
@@ -44,9 +49,48 @@ pub fn holders(files: &[&Path]) -> HashMap<PathBuf, u32> {
         // Nobody opens the file of a lock for anything else.
         return listed(&lsof(&["-Fpn"], files));
     }
-    let locks = fs::read_to_string(LOCKS).unwrap_or_default();
-    let holder = |file: &&Path| Some((file.to_path_buf(), holder(&locks, file)?));
-    files.iter().filter_map(holder).collect()
+    holders_in(all, files)
+}
+
+/// The list of all locks on Linux. `first` is how much the first read asks for.
+fn all(first: usize) -> String {
+    read(Path::new(LOCKS), first)
+}
+
+/// All of a file that changes while it's read, in pieces as large as they come.
+fn read(file: &Path, first: usize) -> String {
+    let (mut all, mut piece) = (Vec::new(), vec![0; PIECE]);
+    let Ok(mut file) = fs::File::open(file) else {
+        return String::new();
+    };
+    let mut room = first.min(PIECE);
+    loop {
+        match file.read(&mut piece[..room]) {
+            Ok(0) => break,
+            Ok(size) => all.extend_from_slice(&piece[..size]),
+            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        }
+        room = PIECE;
+    }
+    String::from_utf8_lossy(&all).into_owned()
+}
+
+/// Who has the locks of these files. A lock that goes between two reads leaves out the ones that the
+/// next piece would begin with. So what isn't in the list is looked for in one that's cut elsewhere.
+fn holders_in(list: impl Fn(usize) -> String, files: &[&Path]) -> HashMap<PathBuf, u32> {
+    let mut found = HashMap::new();
+    for first in [PIECE, HALF] {
+        let is_missing = |file: &&&Path| !found.contains_key(**file);
+        let missing: Vec<_> = files.iter().filter(is_missing).collect();
+        if missing.is_empty() {
+            break;
+        }
+        let list = list(first);
+        let holder = |file: &&Path| Some((file.to_path_buf(), holder(&list, file)?));
+        found.extend(missing.into_iter().filter_map(holder));
+    }
+    found
 }
 
 /// The files that these programs have open. On a Mac, this starts a program itself.
@@ -106,7 +150,13 @@ fn holder(locks: &str, file: &Path) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
-    use std::process;
+    use std::{
+        cell::RefCell,
+        process,
+        sync::atomic::{AtomicBool, Ordering},
+        thread,
+        time::{Duration, Instant},
+    };
 
     use tempfile::tempdir;
 
@@ -162,5 +212,75 @@ mod tests {
         ] {
             assert_eq!(holder(&list(&other), &file), None, "{other}");
         }
+    }
+
+    #[test]
+    fn a_lock_that_one_list_leaves_out_is_found_in_the_next() {
+        let folder = tempdir().unwrap();
+        let [held, free] = ["held", "free"].map(|name| folder.path().join(name));
+        fs::write(&held, "").unwrap();
+        fs::write(&free, "").unwrap();
+        let inode = held.metadata().unwrap().ino();
+        let line = format!("2: FLOCK  ADVISORY  WRITE 861 08:02:{inode} 0 EOF\n");
+        // Whether each list has it, the first one first, and how the lists that were read are cut.
+        for (has, expected, cuts) in [
+            ([true, true], Some(861), &[PIECE][..]),
+            ([false, true], Some(861), &[PIECE, HALF][..]),
+            ([false, false], None, &[PIECE, HALF][..]),
+        ] {
+            let asked = RefCell::new(Vec::new());
+            let list = |first| {
+                asked.borrow_mut().push(first);
+                let has = has[asked.borrow().len() - 1];
+                if has { line.clone() } else { String::new() }
+            };
+            assert_eq!(holders_in(list, &[&held]).get(&held).copied(), expected);
+            assert_eq!(asked.into_inner(), cuts, "{has:?}");
+        }
+        let holders = holders_in(|_| line.clone(), &[&held, &free]);
+        assert_eq!(holders, HashMap::from([(held, 861)]));
+    }
+
+    #[test]
+    fn a_list_is_whole_however_it_is_cut() {
+        let folder = tempdir().unwrap();
+        let file = folder.path().join("list");
+        let long = "1: FLOCK  ADVISORY  WRITE 861 08:02:70412 0 EOF\n".repeat(3_000);
+        fs::write(&file, &long).unwrap();
+        for first in [1, HALF, PIECE, 2 * PIECE] {
+            assert_eq!(read(&file, first), long, "{first}");
+        }
+        assert_eq!(read(&folder.path().join("gone"), PIECE), "");
+    }
+
+    /// On Linux, other locks that came and went while the list was read hid one that stayed.
+    #[test]
+    fn a_lock_stays_seen_while_others_come_and_go() {
+        let folder = tempdir().unwrap();
+        let file = folder.path().join("held");
+        let held = fs::File::create(&file).unwrap();
+        held.lock().unwrap();
+        let is_over = AtomicBool::new(false);
+        let missed = thread::scope(|scope| {
+            for n in 0..3 {
+                let other = fs::File::create(folder.path().join(n.to_string())).unwrap();
+                let is_over = &is_over;
+                scope.spawn(move || {
+                    while !is_over.load(Ordering::Relaxed) {
+                        other.lock().unwrap();
+                        other.unlock().unwrap();
+                    }
+                });
+            }
+            let until = Instant::now() + Duration::from_millis(250);
+            let (mut looks, mut missed) = (0, None);
+            while missed.is_none() && Instant::now() < until {
+                looks += 1;
+                missed = (!is_held(&file)).then_some(looks);
+            }
+            is_over.store(true, Ordering::Relaxed);
+            missed
+        });
+        assert_eq!(missed, None, "the look that didn't see it");
     }
 }
