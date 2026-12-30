@@ -85,7 +85,7 @@ impl Create {
             let message = format!("A client can offer up to {FUNCTIONS} functions.");
             return Err(Invalid::new("tools", message));
         }
-        let mut functions: Vec<Function> = Vec::with_capacity(tools.len());
+        let mut functions: Vec<Function> = Vec::new();
         for tool in &tools {
             let function = function(tool)?;
             if functions.iter().any(|one| one.name == function.name) {
