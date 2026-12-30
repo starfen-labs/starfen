@@ -1,0 +1,93 @@
+#!/bin/sh
+# Builds the app, and puts it together as `target/Starfen.app`. With `release`, it builds for speed.
+# `STARFEN_APP` names another place for it, so that an app that runs from the usual one isn't pulled away.
+set -eu
+cd "$(dirname "$0")/.."
+mode="${1:-debug}"
+log="$(mktemp)"
+trap 'rm -f "$log"' EXIT
+# The made-up day is in every build for development. A release goes out without it, unless it's asked for with
+# `STARFEN_DEMO=yes`, to measure and to take pictures with. That one is built in a place of its own.
+demo=yes
+built=target
+if [ "$mode" = release ]; then
+  demo="${STARFEN_DEMO:-no}"
+  [ "$demo" != yes ] || built=target/with-demo
+fi
+# A release is built to be small, which makes it a sixth smaller. It is as smooth: tabs, scrolling, typing, an agent at work.
+set --
+[ "$mode" != release ] || set -- -Xswiftc -Osize
+[ "$mode" != release ] || [ "$demo" != yes ] || set -- "$@" -Xswiftc -DDEMO
+if ! swift build -c "$mode" --build-path "$built" --product Starfen "$@" >"$log" 2>&1; then
+  grep -A8 "error" "$log" || cat "$log"
+  echo "the build failed" >&2
+  exit 1
+fi
+named="${STARFEN_APP:-target/Starfen.app}"
+case "$named" in /*) app="$named" ;; *) app="$PWD/$named" ;; esac
+rm -rf "$app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+cp "$built/$mode/Starfen" "$app/Contents/MacOS/Starfen"
+# Nothing needs the names of what's inside, and they take as much room as a third of all. `target/release/Starfen` keeps them, for `atos`.
+[ "$mode" != release ] || [ -n "${STARFEN_SYMBOLS:-}" ] || strip -x "$app/Contents/MacOS/Starfen" 2>/dev/null
+cp scripts/Info.plist "$app/Contents/Info.plist"
+# Which commit it is built from, for the name of a build between two releases. Only its own repository counts.
+# `STARFEN_VERSION` says the whole name instead, for a release that is built before its tag is there.
+says() { plutil -replace "$1" -string "$2" "$app/Contents/Info.plist"; }
+where="$(git rev-parse --show-prefix 2>/dev/null || echo elsewhere)"
+commit="$(git rev-parse --short=7 HEAD 2>/dev/null || true)"
+if [ -n "${STARFEN_VERSION:-}" ]; then
+  says StarfenVersion "$STARFEN_VERSION"
+elif [ -n "$commit" ] && { [ -z "$where" ] || [ "$where" = apps/mac/ ]; }; then
+  # "v0.2.0-17-g3f9a1c2": the last release, and how many commits came after it.
+  if far="$(git describe --tags --long --match 'v[0-9]*' 2>/dev/null)"; then
+    far="${far%-g*}"
+    says StarfenCommits "${far##*-}"
+    far="${far%-*}"
+    says StarfenReleased "${far#v}"
+  else
+    says StarfenCommits "$(git rev-list --count HEAD)"
+  fi
+  says StarfenCommit "$commit"
+  # With something that isn't committed, only the time tells two builds apart.
+  [ -z "$(git --no-optional-locks status --porcelain)" ] || says StarfenBuilt "$(date +%Y%m%dT%H%M)"
+fi
+cp Resources/brand/* "$app/Contents/Resources/"
+# The marks of the agents' makers, as they give them out.
+cp -R Resources/agents "$app/Contents/Resources/agents"
+# Where the browser ends after signing in.
+cp -R Resources/way-back "$app/Contents/Resources/way-back"
+cp -R Resources/shaders "$app/Contents/Resources/shaders"
+[ -f Resources/AppIcon.icns ] && cp Resources/AppIcon.icns "$app/Contents/Resources/"
+# What the made-up day is made of goes along with a build that has it, and with no other.
+if [ "$demo" = yes ]; then
+  cp -R Resources/demo "$app/Contents/Resources/demo"
+  mkdir "$app/Contents/Resources/scenarios"
+  (cd ../../scenarios && cp -R shared.toml owners agents tasks "$app/Contents/Resources/scenarios/")
+fi
+# With your own certificate, which `scripts/certificate` makes, it stays the same app to macOS from build to build.
+sign="${STARFEN_SIGN:-Starfen Local}"
+security find-identity -p codesigning 2>/dev/null | grep -qF "\"$sign\"" || sign=-
+signed() {
+  codesign --force --timestamp=none --sign "$sign" "$@" >"$log" 2>&1 && return
+  cat "$log"
+  echo "the signing failed" >&2
+  exit 1
+}
+# `STARFEN_BACKEND` names a folder with a back end. It goes inside, so that the app needs nothing else.
+if [ -n "${STARFEN_BACKEND:-}" ]; then
+  lima="$app/Contents/Resources/lima"
+  mkdir -p "$app/Contents/Helpers" "$lima/bin"
+  cp "$STARFEN_BACKEND/bin/starfen" "$STARFEN_BACKEND/libexec/lima/bin/limactl" "$app/Contents/Helpers/"
+  # A bundle has programs in `Helpers` and what they read in `Resources`. Lima looks beside itself, so a link leads it there.
+  cp -R "$STARFEN_BACKEND/libexec/lima/share" "$lima/share"
+  ln -s ../../../Helpers/limactl "$lima/bin/limactl"
+  # What is inside is signed first. Lima keeps what its makers allowed it, or it couldn't start a computer.
+  rights="$(mktemp)"
+  codesign -d --entitlements "$rights" --xml "$STARFEN_BACKEND/libexec/lima/bin/limactl" 2>/dev/null
+  signed --identifier limactl --entitlements "$rights" "$app/Contents/Helpers/limactl"
+  rm -f "$rights"
+  signed --identifier ai.starfen.cli "$app/Contents/Helpers/starfen"
+fi
+signed "$app"
+echo "built $named"

@@ -1,0 +1,38 @@
+{
+  "title": "Sea days",
+  "station": {
+    "name": "Station",
+    "leaves": "09:00",
+    "at": [
+      92,
+      60
+    ]
+  },
+  "beaches": [
+    {
+      "name": "North beach",
+      "minutes": 12,
+      "at": [
+        126,
+        120
+      ],
+      "quiet": false,
+      "food": [
+        "Harbor kitchen",
+        "Ice cream"
+      ],
+      "water": 16.5
+    },
+    {
+      "name": "South beach",
+      "minutes": 25,
+      "at": [
+        288,
+        106
+      ],
+      "quiet": true,
+      "food": [],
+      "water": 16.0
+    }
+  ]
+}

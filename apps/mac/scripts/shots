@@ -1,0 +1,12 @@
+#!/bin/sh
+# Builds the app and has it take pictures of itself: `scripts/shots <folder> [name,name…] [day]`.
+set -eu
+cd "$(dirname "$0")/.."
+folder="${1:?a folder for the pictures}"
+./scripts/build >/dev/null || { ./scripts/build; exit 1; }
+set -- "$folder" "${2:-}" "${3:-night}"
+app="${STARFEN_APP:-target/Starfen.app}"
+if [ -n "$2" ]; then
+  exec "$app/Contents/MacOS/Starfen" --shots "$1" --only "$2" --sky "$3"
+fi
+exec "$app/Contents/MacOS/Starfen" --shots "$1" --sky "$3"
