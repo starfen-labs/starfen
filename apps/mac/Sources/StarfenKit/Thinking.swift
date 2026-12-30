@@ -303,8 +303,6 @@ public struct NewProvider: Sendable, Equatable {
     public var name = ""
     public var url = ""
     public var key = ""
-    /// Whether it may have signed its certificate itself.
-    public var isInsecure = false
 
     /// One whose address isn't known yet is called after that, by the server.
     public init(_ place: KnownPlace = .compatible) {
@@ -313,6 +311,6 @@ public struct NewProvider: Sendable, Equatable {
     }
 
     public var body: JSON {
-        ["name": .string(name), "url": .string(url.trimmingCharacters(in: .whitespacesAndNewlines)), "key": .string(key.trimmingCharacters(in: .whitespacesAndNewlines)), "insecure": .bool(isInsecure)]
+        ["name": .string(name), "url": .string(url.trimmingCharacters(in: .whitespacesAndNewlines)), "key": .string(key.trimmingCharacters(in: .whitespacesAndNewlines))]
     }
 }

@@ -162,7 +162,7 @@ import Testing
         // What is typed is sent without what came along when it was copied.
         var new = NewProvider(KnownPlace.all[1])
         new.key = " key \n"
-        #expect(new.body == ["name": "OpenAI API", "url": "https://api.openai.com/v1", "key": "key", "insecure": false])
+        #expect(new.body == ["name": "OpenAI API", "url": "https://api.openai.com/v1", "key": "key"])
         #expect(NewProvider(.compatible).body["name"] == "")
     }
 }
