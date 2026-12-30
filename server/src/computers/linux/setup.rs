@@ -30,6 +30,9 @@ Acquire::Retries "8";
 APT::Install-Recommends "false";
 DPkg::Lock::Timeout "300";
 DPkg::Use-Pty "0";
+// A package is of no use once it's installed. And hardly anybody looks for the code of all of Debian.
+APT::Keep-Downloaded-Packages "false";
+Acquire::IndexTargets::deb-src::Sources::KeepCompressed "true";
 END
 
 packages="ca-certificates curl git jq python3 python3-venv unzip zip
@@ -277,13 +280,32 @@ fi
 
 # ---------- Ready ----------
 
+if [ "$kind" != own ]; then
+  # The log may take a tenth of the disk otherwise, in every copy of it too.
+  mkdir -p /etc/systemd/journald.conf.d
+  printf '[Journal]\nSystemMaxUse=100M\n' > /etc/systemd/journald.conf.d/starfen.conf
+fi
+cat > /etc/systemd/system/tidy.service <<'END'
+[Unit]
+Description=What is made again in a moment goes when this is turned off
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# Debian writes these anew each day, and every copy of the disk would keep its own.
+ExecStop=/bin/rm -f /var/cache/apt/pkgcache.bin /var/cache/apt/srcpkgcache.bin
+[Install]
+WantedBy=multi-user.target
+END
 systemctl daemon-reload
-systemctl enable screen.service desktop.service
+systemctl enable screen.service desktop.service tidy.service
 if [ "$which" = template ]; then
-  # No two computers have the same ID.
+  # No two computers have the same ID, and each has a log of its own.
   truncate --size 0 /etc/machine-id
-  rm -f /var/lib/dbus/machine-id
+  rm -rf /var/lib/dbus/machine-id /var/log/journal/*
+  # What was there only for a while still takes room in the image, and would in all copies of it.
+  fstrim / || true
 else
+  systemctl start tidy.service
   systemctl restart "user@$user.service" screen.service desktop.service
   echo @screen
 fi

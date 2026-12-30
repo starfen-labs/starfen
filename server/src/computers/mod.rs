@@ -10,6 +10,7 @@ mod images;
 mod lima;
 mod linux;
 mod parts;
+mod room;
 pub mod screen;
 mod settings;
 
@@ -52,6 +53,7 @@ use lima::{Lima, State};
 use linux::SETUP;
 pub use parts::Part;
 use parts::Parts;
+use room::leave_out;
 use screen::{Act, Screen};
 pub use settings::Settings;
 use settings::{Host, Size};
@@ -64,6 +66,9 @@ const AWAY: i64 = 10;
 
 /// What a new computer needs, in bytes. Later it can become more.
 const ROOM: u64 = 8 << 30;
+
+/// How often to look for what nobody will use again.
+const TIDY: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// What the user decided about all of them.
 const SETTINGS: &str = "settings.json";
@@ -301,7 +306,7 @@ impl Computers {
         })
     }
 
-    /// Make a new computer, and begin to start it. The first time, that takes a few minutes. `size`
+    /// Make a new computer, and begin to start it. Without a template, that takes a few minutes. `size`
     /// has what should be different from what the user set for new ones.
     pub fn create(
         &self,
@@ -671,6 +676,7 @@ impl Computers {
             computer.tell("Almost ready", 95);
             lima.stop(Draft::NAME).await?;
             lima.rename(Draft::NAME, &base).await?;
+            leave_out(&lima.folder(&base));
             drop(draft);
             // An older Starfen may have prepared it in another way.
             let kind = format!("base-{}-", image.kind);
@@ -1098,9 +1104,14 @@ fn number(text: &str) -> u8 {
 }
 
 async fn keep_up(all: Weak<Computers>) {
+    let mut tidied: Option<Instant> = None;
     while let Some(computers) = all.upgrade() {
         if let Err(error) = computers.look_around().await {
             warn!("can't look after the computers: {error:#}");
+        }
+        if tidied.is_none_or(|then| then.elapsed() >= TIDY) {
+            computers.tidy().await;
+            tidied = Some(Instant::now());
         }
         drop(computers);
         sleep(Duration::from_secs(60)).await;

@@ -10,6 +10,8 @@ use std::{
 use anyhow::{Context, Result};
 use jiff::{Timestamp, civil::Time, tz::TimeZone};
 
+use super::room::leave_out;
+
 const DAY: i64 = 24 * 60 * 60;
 
 pub struct Backups {
@@ -45,6 +47,7 @@ impl Backups {
     pub fn take(&self, id: &str, disk: &Path, now: i64) -> Result<i64> {
         let folder = self.folder.join(id);
         fs::create_dir_all(&folder)?;
+        leave_out(&self.folder);
         // Each one needs a name of its own.
         let at = self.of(id).first().map_or(now, |last| now.max(last + 1));
         let draft = folder.join(format!(".{at}.disk"));
@@ -69,6 +72,22 @@ impl Backups {
         let oldest = now - i64::from(days) * DAY;
         for at in self.of(id).into_iter().skip(1).filter(|at| *at < oldest) {
             let _ = fs::remove_file(self.path(id, at));
+        }
+    }
+
+    /// Take away copies that broke off halfway, because Starfen ended.
+    pub fn tidy(&self) {
+        leave_out(&self.folder);
+        let folders = fs::read_dir(&self.folder).into_iter().flatten().flatten();
+        let files = folders.flat_map(|folder| fs::read_dir(folder.path()).into_iter().flatten());
+        for file in files.flatten() {
+            let is_draft = file.file_name().to_string_lossy().starts_with('.');
+            let changed = file.metadata().and_then(|data| data.modified()).ok();
+            let age = changed.and_then(|changed| changed.elapsed().ok());
+            // One that's still being made is younger.
+            if is_draft && age.is_some_and(|age| age.as_secs() > DAY.unsigned_abs()) {
+                let _ = fs::remove_file(file.path());
+            }
         }
     }
 
@@ -105,7 +124,10 @@ fn changed_at(path: &Path) -> Option<i64> {
 
 #[cfg(test)]
 mod tests {
-    use std::fs::File;
+    use std::{
+        fs::File,
+        time::{Duration, SystemTime},
+    };
 
     use jiff::civil::date;
 
@@ -163,5 +185,29 @@ mod tests {
         assert_eq!(backups.of("one"), all[..1]);
         backups.forget("one");
         assert!(backups.of("one").is_empty());
+    }
+
+    #[test]
+    fn half_a_copy_does_not_stay() {
+        let dir = tempfile::tempdir().unwrap();
+        let backups = Backups::new(dir.path().join("backups"));
+        backups.tidy(); // There may be none at all.
+        let disk = dir.path().join("disk");
+        fs::write(&disk, "monday").unwrap();
+        let monday = backups.take("one", &disk, 100).unwrap();
+        let two_days_ago = SystemTime::now() - Duration::from_secs(2 * 24 * 60 * 60);
+        let old = |name: &str| {
+            let file = File::create(dir.path().join("backups/one").join(name)).unwrap();
+            file.set_modified(two_days_ago).unwrap();
+        };
+        old(".200.disk");
+        old("50.disk");
+        File::create(dir.path().join("backups/one/.300.disk")).unwrap();
+        backups.tidy();
+        let left = fs::read_dir(dir.path().join("backups/one")).unwrap();
+        let mut left: Vec<_> = left.map(|entry| entry.unwrap().file_name()).collect();
+        left.sort();
+        assert_eq!(left, [".300.disk", "100.disk", "50.disk"]);
+        assert_eq!(backups.of("one"), [monday, 50]);
     }
 }
