@@ -167,15 +167,22 @@ impl Format for Messages {
         }
     }
 
-    /// The newest come first there. But Anthropic recommends Opus, and what's above that costs a lot
-    /// more.
+    /// The newest come first there, and nobody says which one to begin with.
     fn models(&self, list: &Value) -> Option<Vec<Model>> {
-        let found = list["data"].as_array()?.iter();
+        let found = list["data"].as_array()?;
         let stays = |one: &&Value| one["lifecycle"].as_str().is_none_or(|it| it == "active");
-        let mut found: Vec<_> = found.filter(stays).collect();
-        found.sort_by_key(|one| one["line"] != "opus");
-        let models = found.into_iter().filter_map(|one| {
+        // The newest of the same line takes over from one that's on its way out.
+        let next = |old: &Value| {
+            let line = old["line"].as_str()?;
+            let mut stay = found.iter().filter(stays);
+            stay.find(|one| one["line"] == line)?["id"].as_str()
+        };
+        let models = found.iter().filter_map(|one| {
             let id = one["id"].as_str()?;
+            let next = match stays(&one) {
+                true => None,
+                false => Some(next(one)?.to_owned()),
+            };
             let known = &one["capabilities"]["effort"];
             let efforts = EFFORTS
                 .iter()
@@ -186,6 +193,8 @@ impl Format for Messages {
                 about: String::new(),
                 efforts: efforts.map(|&effort| effort.into()).collect(),
                 context: one["max_input_tokens"].as_u64().unwrap_or_default(),
+                is_default: false,
+                next,
             })
         });
         Some(models.collect())
@@ -531,6 +540,29 @@ mod tests {
 
     fn message(role: &str, parts: Value) -> Value {
         json!({ "type": "message", "role": role, "content": parts })
+    }
+
+    #[test]
+    fn the_newest_of_a_line_takes_over_from_an_old_model() {
+        let s = scenario();
+        let one = |role: &str, line: &str, stage: &str| json!({ "id": s[role], "line": line, "lifecycle": stage });
+        let list = json!({ "data": [
+            one("anthropic.light", "a", "active"),
+            one("anthropic.strong", "b", "active"),
+            one("anthropic.before", "b", "active"),
+            one("anthropic.old", "b", "deprecated"),
+            one("anthropic.top", "c", "deprecated"),
+        ] });
+        let models = Messages.models(&list).unwrap();
+        assert!(models.iter().all(|one| !one.is_default));
+        let models = models.iter().map(|one| (&*one.id, one.next.as_deref()));
+        let expected = [
+            (&s["anthropic.light"], None),
+            (&s["anthropic.strong"], None),
+            (&s["anthropic.before"], None),
+            (&s["anthropic.old"], Some(&s["anthropic.strong"])),
+        ];
+        assert_eq!(models.collect::<Vec<_>>(), expected);
     }
 
     #[test]

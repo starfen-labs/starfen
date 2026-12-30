@@ -21,7 +21,6 @@ use tracing::{error, warn};
 
 use super::{
     Personal, Wanted,
-    clock::TIDY,
     context::{Window, now},
     history,
     jobs::Jobs,
@@ -31,7 +30,7 @@ use super::{
 };
 use crate::{
     objects::{Item, Usage, new_id},
-    working::agent::{Command, Compacted, Message, Quota, Setup, Step, Task, TaskStatus},
+    working::agent::{Command, Compacted, Function, Message, Quota, Setup, Step, Task, TaskStatus},
 };
 
 /// How long it waits for an answer before something else is more important.
@@ -51,6 +50,8 @@ struct Talk {
     report: UnboundedSender<Step>,
     wanted: Wanted,
     window: Arc<Mutex<Window>>,
+    /// What the client that asked last does itself. A turn that's on sees it change.
+    functions: Arc<Mutex<Vec<Function>>>,
     work: Option<Work>,
     /// What goes on in the background for this conversation. It ends with the conversation.
     jobs: Arc<Jobs>,
@@ -112,6 +113,7 @@ pub async fn talk(
         report,
         wanted: (setup.model, setup.effort),
         window: Arc::default(),
+        functions: Arc::default(),
         work: None,
         jobs: Arc::default(),
         owes: HashSet::new(),
@@ -143,7 +145,7 @@ pub async fn talk(
         }
         talk.look_at_the_clock();
     }
-    talk.make_room().await;
+    talk.leave().await;
 }
 
 async fn turn_ends(work: &mut Option<Work>) -> Result<Usage, Trouble> {
@@ -158,7 +160,7 @@ impl Talk {
     /// Get ready. If the user went back, forget what came after that.
     fn settle(&mut self, rewind: Option<&str>) {
         if let Some(message) = rewind {
-            if let Err(error) = self.agent.forget_from(&self.conversation, message) {
+            if let Err(error) = self.agent.store.delete_from(&self.conversation, message) {
                 error!("can't go back in {}: {error:#}", self.conversation);
             }
             self.tell(Step::Session(None));
@@ -168,6 +170,20 @@ impl Talk {
         }
         self.tell(Step::Session(Some(self.conversation.clone())));
         self.tell_about_itself();
+        self.take_up();
+    }
+
+    /// If the user hadn't answered something when Starfen ended, it asks that again, and goes on from
+    /// there.
+    fn take_up(&mut self) {
+        match self.agent.open_question(&self.conversation) {
+            Ok(Some(question)) => {
+                let turn = self.turn(question.why()).after(question);
+                self.work = Some(self.start(turn, None));
+            }
+            Ok(None) => {}
+            Err(error) => error!("can't look for what it asked: {error:#}"),
+        }
     }
 
     /// Jobs end with Starfen. If that cut some off, the agent should know.
@@ -231,6 +247,7 @@ impl Talk {
                     _ => self.answer(message),
                 }
             }
+            Command::Offer(functions) => *lock(&self.functions) = functions,
             Command::Answer { ask, answer } => {
                 if let Some(work) = &self.work {
                     work.turn.answer(&ask, answer);
@@ -263,6 +280,8 @@ impl Talk {
             Command::Undo { reply, .. } => {
                 let _ = reply.send(Ok(Vec::new()));
             }
+            // Its commands tell what they wrote in the conversation.
+            Command::AskOutput { .. } => {}
             Command::StopTask(id) if self.jobs.change(&id, |now| now.is_unwanted = true) => {}
             Command::LetGo(id) => {
                 self.jobs.change(&id, |now| now.is_background = true);
@@ -280,8 +299,8 @@ impl Talk {
                 Some(work) => work.stop.notify_one(),
                 None => self.tell(Step::Stopped),
             },
-            // Its scopes say what it may do, and it has only one folder.
-            Command::SetPermissions(_) | Command::SetFolders(_) => {}
+            // Its scopes say what it may do, it has only one folder, and no list of its sessions.
+            Command::SetPermissions(_) | Command::SetFolders(_) | Command::SetTitle(_) => {}
         }
     }
 
@@ -346,8 +365,20 @@ impl Talk {
         }
     }
 
+    /// Starfen ends. What the user hasn't answered stays, so that it can ask that again.
+    async fn leave(&mut self) {
+        let asks = |work: &mut Work| work.turn.has_question();
+        if let Some(work) = self.work.take_if(asks) {
+            work.stop.notify_one();
+            let _ = work.task.await;
+            work.turn.end_work();
+        }
+        self.make_room().await;
+    }
+
     /// Nothing came of this turn, so it comes again later.
     fn put_off(&mut self, turn: &Turn) {
+        turn.drop_question();
         turn.end_work();
         if turn.comes_again() {
             turn.forget();
@@ -357,10 +388,10 @@ impl Talk {
     }
 
     fn begin(&mut self, why: Why) {
-        self.work = Some(self.start(why, None));
+        self.work = Some(self.start(self.turn(why), None));
     }
 
-    fn start(&self, why: Why, then: Option<Then>) -> Work {
+    fn turn(&self, why: Why) -> Turn {
         // Nothing that it does by itself changes what it has in mind of the talk.
         let window = match why.is_alone() {
             true => Arc::default(),
@@ -375,6 +406,10 @@ impl Talk {
             self.jobs.clone(),
             self.report.clone(),
         );
+        turn.offered(self.functions.clone())
+    }
+
+    fn start(&self, turn: Turn, then: Option<Then>) -> Work {
         let (turn, stop) = (Arc::new(turn), Arc::new(Notify::new()));
         let task = tokio::spawn({
             let (turn, stop) = (turn.clone(), stop.clone());
@@ -399,6 +434,7 @@ impl Talk {
         if let Some(then) = work.then {
             return self.go_on(&turn, then, result);
         }
+        turn.drop_question();
         turn.keep_draft();
         let now = now();
         let is_done = matches!(result, Ok(_) | Err(Trouble::Stopped)) || turn.has_told();
@@ -476,7 +512,7 @@ impl Talk {
             next,
             later: Vec::new(),
         };
-        self.work = Some(self.start(Why::SumUp(wish), Some(then)));
+        self.work = Some(self.start(self.turn(Why::SumUp(wish)), Some(then)));
         true
     }
 
@@ -581,19 +617,24 @@ impl Talk {
         if !self.is_home || !self.agent.can_think() {
             return;
         }
-        let (Ok(settings), Ok(plans)) = (self.agent.settings(), self.agent.plans()) else {
+        let Ok(settings) = self.agent.settings() else {
+            return;
+        };
+        if let Err(error) = self.agent.remember() {
+            error!("can't remember the way that the user wants: {error:#}");
+        }
+        let Ok(plans) = self.agent.plans() else {
             return;
         };
         let now = now();
-        let is_new = settings.has("contact") && self.agent.is_new(&self.conversation);
+        let is_new = settings.has("contact")
+            && self.agent.is_new(&self.conversation)
+            && !self.agent.holds_back();
         if self.work.is_none() && is_new && now >= self.not_before {
             return self.begin(Why::Met);
         }
-        let mut due = plans.due(&settings, now).filter(|_| now >= self.not_before);
-        if let Some(due) = &mut due {
-            self.skip_tidying(due, now);
-        }
-        let due = due.filter(|due| due.is_quiet || due.is_silent || !due.automations.is_empty());
+        let due = plans.due(&settings, now);
+        let due = due.filter(|_| now >= self.not_before);
         if let Some(work) = &self.work {
             if due.is_some() && work.turn.has_waited(PATIENCE) {
                 work.turn.withdraw();
@@ -602,27 +643,6 @@ impl Talk {
             self.say(&plans.held.join("\n\n"));
         } else if let Some(due) = due {
             self.begin(Why::Due(due));
-        }
-    }
-
-    /// Without anything new, there's nothing to tidy up. Its way to remember knows.
-    fn skip_tidying(&self, due: &mut super::clock::Due, now: i64) {
-        let is_tidy = |one: &super::clock::Automation| one.id == TIDY;
-        let Some(tidy) = due.automations.iter().find(|one| is_tidy(one)) else {
-            return;
-        };
-        let last = tidy.last.unwrap_or_default();
-        if self.agent.way.has_news(&self.agent.files, last) {
-            return;
-        }
-        due.automations.retain(|one| !is_tidy(one));
-        let skipped = self.agent.change_plans(|plans| {
-            for one in plans.automations.iter_mut().filter(|one| is_tidy(one)) {
-                one.next = one.when.next(now).ok().flatten();
-            }
-        });
-        if let Err(error) = skipped {
-            error!("can't keep the plans: {error:#}");
         }
     }
 

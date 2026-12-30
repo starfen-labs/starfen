@@ -15,7 +15,7 @@ use super::{
     scopes::Outcome,
     turn::lock,
 };
-use crate::working::agent::{Task, TaskStatus};
+use crate::working::agent::{Task, TaskKind, TaskStatus};
 
 /// How many can go on at the same time. Each also needs a program on this computer.
 const MOST: usize = 10;
@@ -204,6 +204,10 @@ impl Jobs {
                     None => TaskStatus::Queued,
                 },
                 started_at: since,
+                kind: now.place.as_ref().map(|place| match place {
+                    Place::Process { .. } => TaskKind::Command,
+                    Place::Conversation(_) => TaskKind::Agent,
+                }),
                 conversation: match now.place {
                     Some(Place::Conversation(id)) => Some(id),
                     _ => None,

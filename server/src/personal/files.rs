@@ -79,6 +79,15 @@ impl Files {
         replace(&self.path(name), text)
     }
 
+    /// Take a file away. If the user made it a link, what that leads to stays, but without the text.
+    pub fn remove(&self, name: &str) -> io::Result<()> {
+        let path = self.path(name);
+        if path.is_symlink() {
+            self.write(name, "")?;
+        }
+        fs::remove_file(path)
+    }
+
     /// What a file begins with, if every agent has it.
     pub fn beginning(name: &str) -> Option<String> {
         let starter = STARTERS.iter().find(|(one, _)| *one == name);
@@ -87,15 +96,20 @@ impl Files {
 
     /// What it's called, if it has a name yet.
     pub fn name(&self) -> Option<String> {
-        self.identity("Name")
+        self.said(IDENTITY, "Name")
     }
 
     pub fn emoji(&self) -> Option<String> {
-        self.identity("Emoji")
+        self.said(IDENTITY, "Emoji")
     }
 
-    fn identity(&self, about: &str) -> Option<String> {
-        let text = self.read(IDENTITY);
+    /// What it calls the user, once it knows.
+    pub fn user(&self) -> Option<String> {
+        self.said(USER, "Name")
+    }
+
+    fn said(&self, file: &str, about: &str) -> Option<String> {
+        let text = self.read(file);
         let found = text.lines().rev().filter_map(thing);
         let found = found.filter(|(name, what)| *name == about.to_lowercase() && !what.is_empty());
         found
@@ -178,5 +192,10 @@ mod tests {
         files.write(topic, "new\n").unwrap();
         assert!(fs::symlink_metadata(&note).unwrap().is_symlink());
         assert_eq!(fs::read_to_string(&elsewhere).unwrap(), "new\n");
+
+        // What it forgets is gone there too, but the file isn't the agent's to take away.
+        files.remove(topic).unwrap();
+        assert!(!note.is_symlink());
+        assert_eq!(fs::read_to_string(&elsewhere).unwrap(), "");
     }
 }

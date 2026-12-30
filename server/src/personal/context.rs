@@ -129,8 +129,13 @@ impl Personal {
             ("What you're called", IDENTITY),
             ("What you know about the user", USER),
         ];
-        // After that, what its way to remember always has in mind.
-        for &(title, name) in own.iter().chain(self.way.head()) {
+        // After that, what its way to remember always has in mind. As long as it doesn't have all
+        // from the one before, that's there too.
+        let before = self.before();
+        let before = before.iter().flat_map(|way| way.head());
+        let before = before.map(|(_, name)| ("What you learned before", *name));
+        let head = self.way().head().iter().copied().chain(before);
+        for (title, name) in own.into_iter().chain(head) {
             let text = files.read(name);
             parts.push(format!("# {title}: `{name}`\n\n{}", without_title(&text)));
         }
@@ -139,29 +144,28 @@ impl Personal {
             let lines = [
                 (
                     Settings::STRONG,
-                    "The strongest. For talking, and for hard questions that matter.",
+                    "For talking, and for hard questions that matter.",
                 ),
-                (
-                    Settings::FAST,
-                    "Quick and light. For small things, and for looking around.",
-                ),
+                (Settings::FAST, "For what you do on your own."),
             ];
-            let usual = [settings.strong.first(), settings.fast.first()];
-            let others = settings.models.iter();
-            let others = others.filter(|one| !usual.contains(&Some(&one.id)));
-            let others = others.map(|one| match &*one.about {
-                "" => (settings.handle(one), &*one.name),
-                about => (settings.handle(one), about),
+            let lines = lines.map(|(line, what)| {
+                let first = settings.line(line, line).into_iter().next();
+                let first = first.map(|one| format!(" It's `{}`.", settings.handle(&one)));
+                format!("- `{line}`: {what}{}", first.unwrap_or_default())
             });
-            let lines = lines.map(|(line, about)| (line.to_owned(), about));
-            let models = lines.into_iter().chain(others);
-            let models = models.map(|(id, about)| format!("- `{id}`: {about}"));
-            let models: Vec<_> = models.collect();
+            // What each of them is good at, its provider says.
+            let models = settings.models.iter().map(|one| {
+                let about = Some(&*one.about).filter(|about| !about.is_empty());
+                let (id, about) = (settings.handle(one), about.unwrap_or(&one.name));
+                format!("- `{id}`: {about}")
+            });
+            let models: Vec<_> = lines.into_iter().chain(models).collect();
             parts.push(format!(
                 "# Your models\n\n{}\n\nThe user doesn't choose between them. You do, and you \
                  don't talk about it. What you begin with is right for most things. Before you help \
                  with something hard that matters to the user, such as a decision or a plan, switch \
-                 to `{}`, with the effort `{}`. For a lot of simple work, a light one is enough.",
+                 to `{}`, with the effort `{}`. For a lot of simple work, a light one is enough, if \
+                 there's one here.",
                 models.join("\n"),
                 Settings::STRONG,
                 settings.within("max"),
@@ -174,57 +178,52 @@ impl Personal {
     fn situation(&self, settings: &Settings) -> Vec<String> {
         let mut parts = Vec::new();
         if self.files.name().is_none() {
-            parts.push(include_str!("newcomer.md").trim().to_owned());
+            let introduced = self.plans().unwrap_or_default().introduced;
+            let begin = match introduced.is_some_and(|one| one.kept > 0) {
+                true => include_str!("acquainted.md"),
+                false => include_str!("newcomer.md"),
+            };
+            let then = include_str!("tidying.md");
+            parts.push(format!("{}\n\n{}", begin.trim(), then.trim()));
         }
         let skills = self.skills(settings);
         let skills = skills.iter().filter(|skill| skill.for_agent);
         let skills: Vec<_> = skills
             .map(|skill| format!("- `{}`: {}", skill.name, skill.about))
             .collect();
-        if !skills.is_empty() {
-            parts.push(format!(
-                "# Your skills\n\nBefore you do something that one of them is for, open it, and do \
-                 it that way.\n\n{}",
-                skills.join("\n")
-            ));
+        if settings.has("skills") {
+            // It also has to hear that the last one is gone.
+            let text = match skills.is_empty() {
+                true => "There are none yet.".into(),
+                false => format!(
+                    "Before you do something that one of them is for, open it, and do it that \
+                     way.\n\n{}",
+                    skills.join("\n")
+                ),
+            };
+            parts.push(format!("# Your skills\n\n{text}"));
         }
         let plans = self.plans().unwrap_or_default();
-        let plans = plans.automations.iter().map(|one| {
-            let state = match (one.on, one.next) {
-                (false, _) => ", switched off by the user".to_owned(),
-                (true, Some(next)) => format!(", next at {}", clock::at(next)),
-                (true, None) => String::new(),
-            };
-            format!("- `{}` {}: {}{state}", one.id, one.title, one.when.say())
-        });
-        parts.push(format!(
-            "# Your plans\n\n{}",
-            plans.collect::<Vec<_>>().join("\n")
-        ));
-        let computers = self.computers.all();
-        if computers.len() > 1 && settings.has("computer") {
-            let own = self.computer().map(|one| one.id.clone());
-            let computers = computers.iter().map(|one| {
-                let is_own = own.as_ref() == Some(&one.id);
-                let about = one.about();
-                format!(
-                    "- {}{}{}",
-                    about.name,
-                    if is_own { ", which is your own" } else { "" },
-                    if about.has_screen {
-                        ""
-                    } else {
-                        ", without a screen"
-                    },
-                )
-            });
-            parts.push(format!(
-                "# The computers\n\nUse another one than your own only if the user wants that.\n\n{}",
-                computers.collect::<Vec<_>>().join("\n")
-            ));
+        let mut plans: Vec<_> = plans
+            .automations
+            .iter()
+            .map(|one| {
+                let state = match (one.on, one.next) {
+                    (false, _) => ", switched off by the user".to_owned(),
+                    (true, Some(next)) => format!(", next at {}", clock::at(next)),
+                    (true, None) => String::new(),
+                };
+                format!("- `{}` {}: {}{state}", one.id, one.title, one.when.say())
+            })
+            .collect();
+        if plans.is_empty() {
+            plans.push("There are none yet.".into());
         }
+        parts.push(format!("# Your plans\n\n{}", plans.join("\n")));
         parts.extend(scopes::others(self, settings));
-        parts.extend(self.way.recent(&self.files));
+        for way in [self.way()].into_iter().chain(self.before()) {
+            parts.extend(way.recent(&self.files));
+        }
         parts
     }
 }
@@ -298,7 +297,8 @@ pub fn in_pdf(data: usize) -> usize {
 /// Reads a file that the user gave, for a model: all of it, or only where it is.
 pub type ReadIn<'a> = &'a dyn Fn(&Value, bool) -> Vec<Value>;
 
-fn begins_a_turn(item: &Value) -> bool {
+/// Whether something is said to the agent here, by the user or by what woke it up.
+pub fn begins_a_turn(item: &Value) -> bool {
     item["role"] == "user" || item[WAKE].is_object()
 }
 

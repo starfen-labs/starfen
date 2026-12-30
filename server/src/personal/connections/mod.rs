@@ -118,6 +118,14 @@ impl Connections {
         lock(&self.all).clone()
     }
 
+    /// Wait for a service that's just coming, such as after Starfen began. Anything else is there.
+    pub async fn wait_for(&self, scope: &str) -> Result<(), String> {
+        match self.all().into_iter().find(|one| one.id == scope) {
+            Some(one) => one.line().await.map(drop),
+            None => Ok(()),
+        }
+    }
+
     /// Write down new services, or other places for those with the same name. They can come with
     /// what other apps have around them. Returns their IDs.
     pub fn add(&self, mut new: Value) -> Result<Vec<String>> {
@@ -356,6 +364,15 @@ impl Connection {
     /// Use a tool. If that doesn't work, it's never tried again here, because a part of it may be
     /// done.
     pub async fn call(&self, tool: &str, input: &Value) -> Result<String, String> {
+        let line = self.line().await?;
+        let tools = self.state().tools;
+        let tool = tools.iter().find(|known| known.id == tool);
+        let tool = tool.ok_or("It doesn't have this tool any more.")?;
+        line.call(&tool.offer.name, input).await
+    }
+
+    /// The way to it. If it's gone for now, this tries again at once, and waits a little.
+    async fn line(&self) -> Result<Line, String> {
         let mut state = self.state.subscribe();
         if state.borrow().line.is_none() {
             self.hurry.notify_one();
@@ -365,19 +382,11 @@ impl Connection {
             };
             let _ = timeout(PATIENCE, another_try).await;
         }
-        let State {
-            line,
-            tools,
-            status,
-            ..
-        } = self.state();
-        let Some(line) = line else {
+        let State { line, status, .. } = self.state();
+        line.ok_or_else(|| {
             let reason = status.problem().unwrap_or_default();
-            return Err(format!("{} isn't connected now. {reason}", self.name));
-        };
-        let tool = tools.iter().find(|known| known.id == tool);
-        let tool = tool.ok_or("It doesn't have this tool any more.")?;
-        line.call(&tool.offer.name, input).await
+            format!("{} isn't connected now. {reason}", self.name)
+        })
     }
 
     fn show(&self) -> Value {

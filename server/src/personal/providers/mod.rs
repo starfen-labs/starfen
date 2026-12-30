@@ -195,8 +195,10 @@ fn named(name: &str) -> Result<Option<String>, Invalid> {
     Ok(Some(name.to_owned()).filter(|name| !name.is_empty()))
 }
 
-/// Something that can think.
+/// Something that can think. All that's known about it is what its provider says here. New ones come
+/// all the time, so nothing may ever depend on what one is called.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
 pub struct Model {
     pub id: String,
     pub name: String,
@@ -205,6 +207,17 @@ pub struct Model {
     pub efforts: Vec<String>,
     /// How many tokens fit. 0 if that isn't known.
     pub context: u64,
+    /// Whether its provider puts it before all others.
+    pub is_default: bool,
+    /// Who takes its place. With that, its provider doesn't offer it any longer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+}
+
+impl Model {
+    pub fn is_offered(&self) -> bool {
+        self.next.is_none()
+    }
 }
 
 /// Why a model doesn't answer.
@@ -285,8 +298,8 @@ impl Answer {
 impl fmt::Display for Trouble {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         f.write_str(match self {
-            Self::NoModel => "It has no model to think with yet. Choose one beside the talk.",
-            Self::SignedOut => "Sign in to ChatGPT again, beside the talk.",
+            Self::NoModel => "It has no model to think with yet. Give it one first.",
+            Self::SignedOut => "It's signed out of ChatGPT. Sign in again first.",
             Self::UsedUp(reason, Some(remedy)) | Self::NoCredit(reason, Some(remedy)) => {
                 return write!(f, "{reason}\n{remedy}");
             }
@@ -348,8 +361,12 @@ impl Providers {
         let state = self.lock();
         let show = |place: &Place| {
             let id = &place.id;
+            let offered = |models: &Vec<Model>| -> Vec<Model> {
+                let models = models.iter().filter(|model| model.is_offered());
+                models.cloned().collect()
+            };
             let (models, problem) = match state.models.get(id) {
-                Some(Ok(models)) => (Some(models), None),
+                Some(Ok(models)) => (Some(offered(models)), None),
                 Some(Err(trouble)) => (None, Some(trouble.to_string())),
                 None => (None, None),
             };
@@ -363,7 +380,7 @@ impl Providers {
                 (true, false) => "ready",
                 (true, true) => "failed",
             };
-            let mut shown = json!({ "id": id, "name": place.name, "kind": place.kind, "status": status, "problem": problem, "models": models.cloned().unwrap_or_default() });
+            let mut shown = json!({ "id": id, "name": place.name, "kind": place.kind, "status": status, "problem": problem, "models": models.unwrap_or_default() });
             match place.kind {
                 Kind::ChatGpt => {
                     shown["account"] = json!(account.and_then(|account| account.email.clone()));

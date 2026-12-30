@@ -1,0 +1,1 @@
+Once you have a name, offer one more thing: to tidy up your memory every night, so that what matters stays and what's over goes. If they like that, plan it for about 4:30. The plan only has to say that you tidy up, because `edit` says how. If they don't, write that into `USER.md`. Either way, offer it only once, and not at all if it's among your plans already.

@@ -3,16 +3,19 @@
 
 mod agents;
 mod automation;
+mod client;
 mod computer;
 mod contact;
-mod memory;
+pub mod memory;
 mod models;
 mod service;
 mod skills;
 
+pub use client::Client;
 pub use contact::SENT;
-pub use memory::{Timeline, Way};
 pub use service::{Service, describe};
+
+use std::{path::PathBuf, sync::LazyLock};
 
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD as BASE64};
 use futures_util::future::BoxFuture;
@@ -25,6 +28,7 @@ use super::{
     turn::Turn,
 };
 use crate::working::agent::Action;
+use memory::Way;
 
 /// Those that are always there. `has_takers` is whether the user lets anyone take work from it, and
 /// `way` is how it remembers.
@@ -38,6 +42,18 @@ pub fn own(has_takers: bool, way: &'static dyn Way) -> Vec<Box<dyn Scope>> {
         Box::new(skills::Skills),
         Box::new(models::Models),
     ]
+}
+
+/// Whether one of those has such a tool. Every way to remember has the same ones, and none of them
+/// comes or goes while Starfen runs.
+pub fn has(scope: &str, tool: &str) -> bool {
+    static TOOLS: LazyLock<Vec<(String, Vec<Tool>)>> = LazyLock::new(|| {
+        let scopes = own(true, memory::WAYS[0]).into_iter();
+        let tools = scopes.map(|scope| (scope.id().to_owned(), scope.tools()));
+        tools.collect()
+    });
+    let mut scopes = TOOLS.iter().filter(|(id, _)| id == scope);
+    scopes.any(|(_, tools)| tools.iter().any(|one| one.id == tool))
 }
 
 pub trait Scope: Send + Sync {
@@ -58,10 +74,10 @@ pub trait Scope: Send + Sync {
     /// What a call does, in words that clients understand.
     fn describe(&self, call: Call, agent: &Personal) -> Action;
 
-    /// Whether a call can work at all. This comes before the user has to decide about it, so it can
-    /// also return what else they should know for that.
-    fn check(&self, _: Call, _: &Personal) -> Result<Option<String>, String> {
-        Ok(None)
+    /// Whether a call can work at all. This comes before the user has to decide about it, so it also
+    /// returns what else they should know for that.
+    fn check(&self, _: Call, _: &Personal) -> Result<Terms, String> {
+        Ok(Terms::default())
     }
 
     /// Do it. Returns what the model gets to know, also if it didn't work.
@@ -70,14 +86,53 @@ pub trait Scope: Send + Sync {
 
 pub type Outcome = Result<String, String>;
 
+/// What a call would do that the user should know before they decide about it.
+#[derive(Default)]
+pub struct Terms {
+    /// In words. Without any, it's what the call says about itself.
+    pub reason: Option<String>,
+    /// The folder on this computer where another agent would do it, if that's not a new one.
+    pub workspace: Option<PathBuf>,
+    /// They decide about that folder whatever else they allowed, and "always" is only about it.
+    pub is_closed: bool,
+}
+
+impl Terms {
+    fn because(reason: Option<String>) -> Self {
+        Self {
+            reason,
+            ..Self::default()
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct Call<'a> {
     pub id: &'a str,
     pub tool: &'a str,
     pub input: &'a Value,
+    /// Whether the user said yes to just this.
+    pub is_agreed: bool,
 }
 
 impl<'a> Call<'a> {
+    pub fn new(id: &'a str, tool: &'a str, input: &'a Value) -> Self {
+        Self {
+            id,
+            tool,
+            input,
+            is_agreed: false,
+        }
+    }
+
+    /// The same with another input.
+    pub fn with<'b>(self, input: &'b Value) -> Call<'b>
+    where
+        'a: 'b,
+    {
+        Call { input, ..self }
+    }
+
     /// A part of the input, if there's something in it.
     pub fn text(&self, name: &str) -> Option<&'a str> {
         self.input[name]
@@ -174,8 +229,13 @@ pub fn switch(scope: &dyn Scope, settings: &Settings) -> (Switch, Level) {
 /// Whether the agent has to ask the user before it uses a tool.
 pub fn must_ask(scope: &dyn Scope, tool: &Tool, settings: &Settings) -> bool {
     let (switch, level) = switch(scope, settings);
-    let needs_no_asking = switch.always.get(&tool.id) == Some(&tool.print());
-    tool.changes && level == Level::Ask && !needs_no_asking
+    tool.changes && level == Level::Ask && !needs_no_asking(&switch, tool)
+}
+
+/// Whether the user said that a tool doesn't have to ask any longer, and it's still the same.
+fn needs_no_asking(switch: &Switch, tool: &Tool) -> bool {
+    let print = switch.always.get(&tool.id);
+    print.is_some_and(|print| *print == tool.print())
 }
 
 /// Whether the agent may change something in a scope without asking.
@@ -237,7 +297,7 @@ pub fn show(scope: &dyn Scope, settings: &Settings) -> Value {
             "name": tool.name,
             "on": !switch.off.contains(&tool.id),
             "changes": tool.changes,
-            "always": switch.always.get(&tool.id) == Some(&tool.print()),
+            "always": needs_no_asking(&switch, &tool),
         })
     });
     json!({

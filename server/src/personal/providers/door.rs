@@ -184,7 +184,17 @@ fn away(error: reqwest::Error) -> Trouble {
     while let Some(deeper) = reason.source() {
         reason = deeper;
     }
-    let address = error.url().and_then(|url| url.host_str()).unwrap_or("It");
+    let reason = reason.to_string();
+    // The number that the system has for it says nothing to people.
+    let reason = reason.split(" (os error").next().unwrap_or(&reason);
+    // Two places can be on the same computer, so the port tells which one it is.
+    let address = error
+        .url()
+        .and_then(|url| match (url.host_str()?, url.port()) {
+            (host, Some(port)) => Some(format!("{host}:{port}")),
+            (host, None) => Some(host.into()),
+        });
+    let address = address.as_deref().unwrap_or("It");
     Trouble::Passing(format!("{address} can't be reached: {reason}."))
 }
 
@@ -231,6 +241,21 @@ mod tests {
             items: Vec::new(),
             tools: Vec::new(),
         }
+    }
+
+    #[tokio::test]
+    async fn where_nobody_listens_it_says_which_place_that_is() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        drop(listener);
+        let door = Door {
+            client: Client::new(),
+            url: format!("http://{address}/v1"),
+            key: None,
+            format: &Responses::Others,
+        };
+        let message = format!("{address} can't be reached: Connection refused.");
+        assert_eq!(door.models().await.err(), Some(Trouble::Passing(message)));
     }
 
     #[tokio::test(start_paused = true)]

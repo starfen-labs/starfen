@@ -5,10 +5,9 @@ use serde_json::json;
 
 use super::{Call, Outcome, Scope, Tool};
 use crate::{
-    objects::now,
     personal::{
         Personal,
-        clock::{self, TIDY, When},
+        clock::{self, When},
         settings::{EFFORTS, Level},
         turn::Turn,
     },
@@ -110,17 +109,7 @@ impl Scope for Automation {
 }
 
 fn plan(call: Call, turn: &Turn) -> Outcome {
-    if call.text("id") == Some(TIDY) {
-        return Err("This one came with you and stays as it is. Make a new plan instead.".into());
-    }
-    let when = match (call.text("cron"), call.text("at")) {
-        (Some(cron), None) => When::Cron(cron.into()),
-        (None, Some(at)) => When::At(at.into()),
-        _ => return Err("Say when: with `cron` or with `at`.".into()),
-    };
-    let Some(next) = when.next(now())? else {
-        return Err(format!("That time is over. It's {} now.", clock::at(now())));
-    };
+    let (when, next) = When::new(call.text("cron"), call.text("at"))?;
     let mut plan = clock::Automation {
         exact: !turn.is_alone(),
         ..clock::Automation::new(call.need("title")?.into(), call.need("task")?.into(), when)
@@ -152,9 +141,13 @@ fn plan(call: Call, turn: &Turn) -> Outcome {
         };
         let old = plans.automations.iter_mut().find(|one| one.id == id);
         let old = old.ok_or_else(|| format!("There's no plan '{id}'."))?;
-        plan.id = old.id.clone();
-        plan.on = old.on;
-        *old = plan;
+        *old = clock::Automation {
+            id: old.id.clone(),
+            from: old.from.clone(),
+            on: old.on,
+            last: old.last,
+            ..plan
+        };
         Ok(())
     });
     changed.map_err(|error| error.to_string())??;
@@ -163,9 +156,6 @@ fn plan(call: Call, turn: &Turn) -> Outcome {
 
 fn cancel(call: Call, turn: &Turn) -> Outcome {
     let id = call.need("id")?;
-    if id == TIDY {
-        return Err("This one came with you. Only the user can switch it off.".into());
-    }
     let was_there = turn.agent.change_plans(|plans| {
         let before = plans.automations.len();
         plans.automations.retain(|one| one.id != id);

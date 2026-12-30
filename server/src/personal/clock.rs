@@ -1,12 +1,10 @@
 //! When the agent wakes up: it plans that itself, within what the user set. One countdown that
 //! anything waking it starts again, so there's no heartbeat, and the clock asks no model.
 
-use cronexpr::{FallbackTimezoneOption, MakeTimestamp, ParseOptions, parse_crontab_with};
-use jiff::{
-    Timestamp,
-    civil::{DateTime, Time},
-};
+use cronexpr::{Crontab, FallbackTimezoneOption, MakeTimestamp, ParseOptions, parse_crontab_with};
+use jiff::{Timestamp, civil::DateTime};
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
 use super::settings::Settings;
 use crate::{
@@ -16,15 +14,22 @@ use crate::{
 
 const MINUTE: i64 = 60;
 
-/// The automation that comes with it. What it asks for is up to its way to remember, which also
-/// knows whether anything is new. Without that, it doesn't wake up for it.
-pub const TIDY: &str = "tidy";
+/// A calendar has no room for what comes again within this time.
+const CLOSEST: i64 = 5 * MINUTE;
+
+/// What the tidy-up from before is for. How that's done is up to its way to remember.
+const TIDY_UP: &str = "Tidy up your memory: go through what's new since the last time, merge \
+what's there twice, and drop what's no longer true. Then look ahead, and plan any check-ins that \
+are missing. The user doesn't need to hear about this.";
 
 /// What it planned, and when it did something last. All times are Unix time in seconds.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Plans {
     pub automations: Vec<Automation>,
+    /// The way that it remembers in by now. If the user wants another one, that's news.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub way: Option<String>,
     /// When it was last awake, whatever the reason.
     pub woke_at: i64,
     /// When it and the user last said something to each other.
@@ -33,14 +38,28 @@ pub struct Plans {
     pub reminded_at: i64,
     /// What it wants to tell the user, but too soon after the last time.
     pub held: Vec<String>,
+    /// When the user was introduced to it, if they were.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub introduced: Option<Introduced>,
+}
+
+/// The user was introduced, or said that they'd rather tell it themselves.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+pub struct Introduced {
+    pub at: i64,
+    /// How many things about them it knows from that.
+    pub kept: usize,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Automation {
     pub id: String,
     pub title: String,
-    /// What it wants to do then, in its own words. The tidy has none of its own.
+    /// What it wants to do then, in its own words.
     pub task: String,
+    /// The ways to remember that it takes over from then, if that's what it's for.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub from: Vec<String>,
     pub when: When,
     /// The model to use, and how much to think. Without them, it's as always when it wakes up.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -67,8 +86,19 @@ pub enum When {
     At(String),
 }
 
+/// What the user changes about an automation. All else stays.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Edit {
+    title: Option<String>,
+    task: Option<String>,
+    cron: Option<String>,
+    at: Option<String>,
+    on: Option<bool>,
+}
+
 /// Why it wakes up now.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct Due {
     pub automations: Vec<Automation>,
     /// Nothing else woke it for the longest time.
@@ -83,21 +113,14 @@ fn yes() -> bool {
 
 impl Default for Plans {
     fn default() -> Self {
-        let tidy = Automation {
-            id: TIDY.into(),
-            exact: false,
-            ..Automation::new(
-                "Tidy up its memory".into(),
-                String::new(),
-                When::Cron("30 4 * * *".into()),
-            )
-        };
         Self {
-            automations: vec![tidy],
+            automations: Vec::new(),
+            way: None,
             woke_at: now(),
             spoke_at: now(),
             reminded_at: 0,
             held: Vec::new(),
+            introduced: None,
         }
     }
 }
@@ -108,6 +131,7 @@ impl Automation {
             id: random_hex::<3>(),
             title,
             task,
+            from: Vec::new(),
             next: when.next(now()).ok().flatten(),
             when,
             model: None,
@@ -118,9 +142,28 @@ impl Automation {
         }
     }
 
+    /// The user changes it. If they choose another time, it comes at exactly that one.
+    fn edit(&mut self, edit: Edit) -> Result<(), String> {
+        if edit.cron.is_some() || edit.at.is_some() {
+            let (when, next) = When::new(edit.cron.as_deref(), edit.at.as_deref())?;
+            (self.when, self.next, self.exact) = (when, Some(next), true);
+        }
+        for (part, new) in [(&mut self.title, edit.title), (&mut self.task, edit.task)] {
+            let Some(new) = new else { continue };
+            if new.trim().is_empty() {
+                return Err("It needs a title, and a task that says what to do then.".into());
+            }
+            *part = new;
+        }
+        if let Some(on) = edit.on {
+            self.switch(on);
+        }
+        Ok(())
+    }
+
     /// The user switches it on or off. What it missed meanwhile doesn't matter any longer, unless
     /// it comes only once.
-    pub fn switch(&mut self, on: bool) {
+    fn switch(&mut self, on: bool) {
         if on && !self.on && matches!(self.when, When::Cron(_)) {
             self.next = self.when.next(now()).ok().flatten();
         }
@@ -129,27 +172,48 @@ impl Automation {
 }
 
 impl When {
+    /// From how the agent and clients say it, with the time it comes first.
+    pub fn new(cron: Option<&str>, date: Option<&str>) -> Result<(Self, i64), String> {
+        let when = match (cron, date) {
+            (Some(cron), None) => Self::Cron(cron.into()),
+            (None, Some(date)) => Self::At(date.into()),
+            _ => return Err("Say when: with `cron` or with `at`.".into()),
+        };
+        let over = || format!("That time is over. It's {} now.", at(now()));
+        let next = when.next(now())?.ok_or_else(over)?;
+        Ok((when, next))
+    }
+
     /// The first time after this, if there is one.
     pub fn next(&self, after: i64) -> Result<Option<i64>, String> {
         match self {
-            Self::Cron(cron) => {
-                // It's in the user's time zone, unless it names another one.
-                let mut options = ParseOptions::default();
-                let zone = zone();
-                let cron = match zone.iana_name() {
-                    Some(name) if cron.split_whitespace().count() == 5 => format!("{cron} {name}"),
-                    _ => {
-                        options.fallback_timezone_option = FallbackTimezoneOption::System;
-                        cron.clone()
-                    }
-                };
-                let cron = parse_crontab_with(&cron, options).map_err(|error| error.to_string())?;
-                let after = MakeTimestamp::from_second(after).map_err(|error| error.to_string())?;
-                let next = cron.find_next(after).map_err(|error| error.to_string())?;
-                Ok(Some(next.timestamp().as_second()))
-            }
+            Self::Cron(cron) => next_of(&read_cron(cron)?, after).map(Some),
             Self::At(date) => Ok(Some(time(date)?).filter(|time| *time > after)),
         }
+    }
+
+    /// All the times from here, and until before that, earliest first.
+    pub fn times(&self, from: i64, to: i64) -> Vec<i64> {
+        let mut times = Vec::new();
+        match self {
+            Self::Cron(cron) => {
+                let Ok(cron) = read_cron(cron) else {
+                    return times;
+                };
+                let mut after = from - 1;
+                while let Ok(time) = next_of(&cron, after)
+                    && time < to
+                {
+                    times.push(time);
+                    after = time + CLOSEST - MINUTE;
+                }
+            }
+            Self::At(date) => {
+                let time = time(date).ok();
+                times.extend(time.filter(|time| (from..to).contains(time)));
+            }
+        }
+        times
     }
 
     /// In words for people.
@@ -160,34 +224,33 @@ impl When {
         }
     }
 
-    /// Every day at a time such as 03:00.
-    pub fn daily(at: &str) -> Option<Self> {
-        let time = time_of_day(at)?;
-        Some(Self::Cron(format!(
-            "{} {} * * *",
-            time.minute(),
-            time.hour()
-        )))
-    }
-
-    /// The time of one that comes every day, such as 04:30.
-    pub fn daily_at(&self) -> Option<String> {
-        let Self::Cron(cron) = self else {
-            return None;
-        };
-        let parts: Vec<_> = cron.split_whitespace().collect();
-        let [minute, hour, "*", "*", "*"] = parts[..] else {
-            return None;
-        };
-        let time = time_of_day(&format!("{hour}:{minute}"))?;
-        Some(time.strftime("%H:%M").to_string())
+    /// The same as cron writes it, if it comes again and again.
+    pub fn cron(&self) -> Option<&str> {
+        match self {
+            Self::Cron(cron) => Some(cron),
+            Self::At(_) => None,
+        }
     }
 }
 
-/// A time of day such as 03:00.
-fn time_of_day(at: &str) -> Option<Time> {
-    let (hour, minute) = at.trim().split_once(':')?;
-    Time::new(hour.parse().ok()?, minute.parse().ok()?, 0, 0).ok()
+/// What cron writes, in the user's time zone, unless it names another one.
+fn read_cron(cron: &str) -> Result<Crontab, String> {
+    let mut options = ParseOptions::default();
+    let zone = zone();
+    let cron = match zone.iana_name() {
+        Some(name) if cron.split_whitespace().count() == 5 => format!("{cron} {name}"),
+        _ => {
+            options.fallback_timezone_option = FallbackTimezoneOption::System;
+            cron.to_owned()
+        }
+    };
+    parse_crontab_with(&cron, options).map_err(|error| error.to_string())
+}
+
+fn next_of(cron: &Crontab, after: i64) -> Result<i64, String> {
+    let after = MakeTimestamp::from_second(after).map_err(|error| error.to_string())?;
+    let next = cron.find_next(after).map_err(|error| error.to_string())?;
+    Ok(next.timestamp().as_second())
 }
 
 /// The usual ones, such as `0 8 * * 1-5`.
@@ -219,11 +282,26 @@ fn say_cron(cron: &str) -> Option<String> {
         ("*", "*", "*") => "Every day".into(),
         ("*", "*", "1-5") => "On weekdays".into(),
         ("*", "*", "0,6" | "6,0" | "6,7") => "On weekends".into(),
-        ("*", "*", weekday) => format!("Every {}", names.get(weekday.parse::<usize>().ok()?)?),
+        ("*", "*", weekdays) => {
+            let days = weekdays.split(',').map(|day| day.parse().ok());
+            let days: Option<Vec<usize>> = days.collect();
+            let days: Option<Vec<_>> = days?.iter().map(|day| names.get(*day).copied()).collect();
+            format!("Every {}", listed(&days?))
+        }
         (day, "*", "*") => format!("On day {} of the month", day.parse::<u8>().ok()?),
         _ => return None,
     };
     Some(format!("{days} at {}", times.join(" and ")))
+}
+
+/// A few names, one after the other: `Monday, Wednesday, and Friday`.
+fn listed(names: &[&str]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => (*one).into(),
+        [one, other] => format!("{one} and {other}"),
+        [rest @ .., last] => format!("{}, and {last}", rest.join(", ")),
+    }
 }
 
 /// How long some minutes are.
@@ -266,6 +344,30 @@ pub fn time(date: &str) -> Result<i64, String> {
 }
 
 impl Plans {
+    /// The tidy-up came with the agent once, and nobody could change it. Now it's like the others.
+    pub fn free_tidy(&mut self) {
+        for one in self.automations.iter_mut().filter(|one| one.id == "tidy") {
+            (one.id, one.task) = (random_hex::<3>(), TIDY_UP.into());
+        }
+    }
+
+    /// With what the user changes, by ID, as in RFC 7396. `null` takes one away.
+    pub fn patch(&self, changes: Map<String, Value>) -> Result<Self, String> {
+        let mut new = self.clone();
+        for (id, change) in changes {
+            if change.is_null() {
+                new.automations.retain(|one| one.id != id);
+                continue;
+            }
+            let edit = serde_json::from_value(change).map_err(|error| error.to_string())?;
+            // It may be over by now, or the agent called it off.
+            if let Some(one) = new.automations.iter_mut().find(|one| one.id == id) {
+                one.edit(edit)?;
+            }
+        }
+        Ok(new)
+    }
+
     /// Why it should wake up now, if it should.
     pub fn due(&self, settings: &Settings, now: i64) -> Option<Due> {
         let is_past = |time: Option<i64>| time.is_some_and(|time| time <= now);
@@ -302,6 +404,17 @@ impl Plans {
             .chain(quiet)
             .chain(silent)
             .min_by_key(|(time, _)| *time)
+    }
+
+    /// When each automation comes in this time, by their IDs. One that's switched off doesn't.
+    pub fn times(&self, settings: &Settings, from: i64, to: i64) -> Vec<(String, Vec<i64>)> {
+        let plans = settings.has("automation");
+        let times = |one: &Automation| match plans && one.on {
+            true => one.when.times(from, to),
+            false => Vec::new(),
+        };
+        let all = self.automations.iter();
+        all.map(|one| (one.id.clone(), times(one))).collect()
     }
 
     /// How many seconds until there's something to check.
@@ -383,10 +496,12 @@ mod tests {
         };
         Plans {
             automations: next.iter().map(new).collect(),
+            way: None,
             woke_at: START,
             spoke_at: START,
             reminded_at: 0,
             held: Vec::new(),
+            introduced: None,
         }
     }
 
@@ -459,11 +574,50 @@ mod tests {
     }
 
     #[test]
+    fn a_calendar_knows_every_time() {
+        let day = 24 * HOUR;
+        // This starts on a Friday at 8:00 in the morning, and the last moment doesn't count.
+        let times = |cron: &str, days: i64| {
+            let when = When::Cron(format!("{cron} UTC"));
+            when.times(START, START + days * day)
+        };
+        assert_eq!(times("0 8 * * *", 2), [START, START + day]);
+        assert_eq!(times("0 8 * * 1-5", 4), [START, START + 3 * day]);
+        assert_eq!(times("30 9 1 * *", 31), [START + 17 * day + 90 * MINUTE]);
+        assert_eq!(times("*/10 * * * *", 1).len(), 144);
+        assert_eq!(
+            times("* * * * *", 1).len(),
+            288,
+            "what's closer is left out"
+        );
+        assert!(times("tomorrow", 1).is_empty());
+
+        let once = When::At("2027-01-16T08:00:00Z".into());
+        assert_eq!(once.times(START, START + 2 * day), [START + day]);
+        assert!(once.times(START, START + day).is_empty());
+
+        let mut plans = plans(&[START]);
+        plans.automations[0].when = once;
+        let id = plans.automations[0].id.clone();
+        let all = plans.times(&settings(), START, START + 2 * day);
+        assert_eq!(all, [(id.clone(), vec![START + day])]);
+        plans.automations[0].on = false;
+        let none = plans.times(&settings(), START, START + 2 * day);
+        assert_eq!(none, [(id, vec![])], "it's switched off");
+    }
+
+    #[test]
     fn plans_are_easy_to_read() {
         let say = |cron: &str| When::Cron(cron.into()).say();
         assert_eq!(say("0 8 * * 1-5"), "On weekdays at 8:00");
         assert_eq!(say("30 4 * * *"), "Every day at 4:30");
         assert_eq!(say("0 9 * * 1"), "Every Monday at 9:00");
+        assert_eq!(say("0 9 * * 2,4"), "Every Tuesday and Thursday at 9:00");
+        assert_eq!(
+            say("0 9 * * 1,3,5"),
+            "Every Monday, Wednesday, and Friday at 9:00"
+        );
+        assert_eq!(say("0 9 * * 1,9"), "0 9 * * 1,9");
         assert_eq!(say("0 9,18 * * *"), "Every day at 9:00 and 18:00");
         assert_eq!(say("*/7 * 1-3 * *"), "*/7 * 1-3 * *");
         assert_eq!(span(90), "1 hour 30 minutes");

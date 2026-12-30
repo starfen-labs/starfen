@@ -1,13 +1,13 @@
 //! The other agents on this computer, which it gives work, each in a conversation of its own.
 //! Who takes work, where, and how far is up to the user. See `working/given.rs`.
 
-use std::{fmt::Write, sync::Arc, time::Duration};
+use std::{fmt::Write, path::PathBuf, sync::Arc, time::Duration};
 
 use futures_util::future::BoxFuture;
 use serde_json::json;
 use tokio::time::{sleep, timeout};
 
-use super::{Call, Outcome, Scope, Tool};
+use super::{Call, Outcome, Scope, Terms, Tool};
 use crate::{
     objects::now,
     personal::{
@@ -36,9 +36,10 @@ const A_PAUSE: Duration = Duration::from_secs(15);
 const SAID: usize = 6_000;
 const ASKED: usize = 600;
 
-/// How many files are worth a name, and how much of its work it sees at once.
+/// How many files are worth a name, and how much of its work it sees at once, and how many folders.
 const FILES: usize = 30;
 const WORKS: usize = 20;
+const FOLDERS: usize = 40;
 
 pub const SCOPE: &str = "agents";
 pub const GIVE: &str = "give";
@@ -96,7 +97,7 @@ impl Scope for WorkingAgents {
                     "task": { "type": "string", "description": "All that it needs to know, in the user's language." },
                     "folder": {
                         "type": "string",
-                        "description": "The folder of the user that this is about: its path, or only its name. Leave it out for something new that needs none of their files.",
+                        "description": "The folder of the user that this is about: its path, or only its name. To go on where other work from you was done, the id of that work. Leave it out for something new that needs none of their files. If more than one could be meant, ask the user first.",
                     },
                 }),
                 &["agent", "title", "task"],
@@ -113,6 +114,15 @@ impl Scope for WorkingAgents {
                 }),
                 &["work", "text"],
             ),
+            Tool::new(
+                "places",
+                "See where they can work",
+                "See the user's folders where they can work, and those where work went on lately. Look \
+                 there if you don't know the path of a folder that the user means.",
+                json!({}),
+                &[],
+            )
+            .only_looks(),
             Tool::new(
                 "look",
                 "See how far they are",
@@ -168,24 +178,36 @@ impl Scope for WorkingAgents {
         }
     }
 
-    fn check(&self, call: Call, agent: &Personal) -> Result<Option<String>, String> {
+    fn check(&self, call: Call, agent: &Personal) -> Result<Terms, String> {
         let working = there(agent)?;
         match call.tool {
             GIVE => {
                 let id = begun_by(call.id);
                 let way = working.check_work(&read(call, &id)?).map_err(why)?;
-                let folder = way.folder.map(|folder| folder.display().to_string());
+                let folder = way.folder.as_ref().map(|one| one.display().to_string());
                 let folder = folder.unwrap_or("a new, empty folder".into());
-                Ok(Some(format!("In {folder}. {}", way.mode.description)))
+                let closed = match way.is_closed {
+                    true => " You didn't open that folder for them yet.",
+                    false => "",
+                };
+                Ok(Terms {
+                    reason: Some(format!("In {folder}.{closed} {}", way.mode.description)),
+                    workspace: way.folder,
+                    is_closed: way.is_closed,
+                })
             }
             "say" => {
                 let (given, text) = (find(call, &working)?, call.need("text")?);
                 working.check_more(&given, text).map_err(why)?;
                 let folder = given.workspace.display();
-                Ok(Some(format!("For “{}”, in {folder}.", given.title)))
+                let reason = format!("For “{}”, in {folder}.", given.title);
+                Ok(Terms {
+                    workspace: Some(given.workspace),
+                    ..Terms::because(Some(reason))
+                })
             }
-            "look" if call.text("work").is_none() => Ok(None),
-            _ => find(call, &working).map(|_| None),
+            "stop" => find(call, &working).map(|_| Terms::default()),
+            _ => Ok(Terms::default()),
         }
     }
 
@@ -221,6 +243,7 @@ impl Scope for WorkingAgents {
                     find(call, &working)?.stop().await;
                     Ok("It's stopped. What it did so far is still there.".into())
                 }
+                "places" => places(&working).await,
                 _ if call.text("work").is_some() => look(&working, &find(call, &working)?).await,
                 _ => list(&working),
             }
@@ -247,6 +270,7 @@ fn read<'a>(call: Call<'a>, id: &'a str) -> Result<Work<'a>, String> {
         title: call.need("title")?,
         task: call.need("task")?,
         folder: call.text("folder"),
+        is_agreed: call.is_agreed,
     })
 }
 
@@ -361,7 +385,7 @@ fn needs(name: &str, asks: &[Ask]) -> String {
                     kind.as_str().unwrap_or_default()
                 )
             }
-            Wants::Choice => format!("- {about}"),
+            Wants::Choice | Wants::Output => format!("- {about}"),
         }
     });
     let asks = asks.collect::<Vec<_>>().join("\n");
@@ -406,33 +430,53 @@ pub fn others(agent: &Personal, can_give: bool) -> Option<String> {
              them that they can choose who takes work from you in Starfen's settings."
         ));
     }
-    let takers = working.takers().into_iter().map(|(about, rules)| {
-        let good_at = match rules.about.trim() {
-            "" => String::new(),
-            words => format!(" {words}"),
-        };
-        format!("- `{}`: {}.{good_at}", about.id, about.name)
-    });
+    let takers = working.takers().into_iter();
+    let takers = takers.map(|(about, _)| format!("- `{}`: {}.", about.id, about.name));
     let takers: Vec<_> = takers.collect();
     let folders = working.machine().folders;
-    let folders = folders.iter().map(|one| format!("- {}", one.display()));
-    let folders: Vec<_> = folders.collect();
     let place = match folders.is_empty() {
-        true => "The user didn't open any of their folders for that, so all such work begins in a \
-                 new, empty one. If it needs files of theirs, tell them that they can open a folder \
-                 in Starfen's settings, under “Where agents work”."
-            .to_owned(),
+        true => String::new(),
         false => format!(
-            "They can work in these folders of the user, and in all that's inside:\n\n{}",
-            folders.join("\n")
+            "They can work in these folders of the user, and in all that's inside:\n\n{}\n\n",
+            lines(&folders)
         ),
     };
     Some(format!(
-        "{title} The user lets you give work to these:\n\n{}\n\n{place}\n\nWhat's about the user's \
-         own files or projects is for them, because you can't get to those. Small things that need \
-         none of that are quicker if you do them yourself.",
+        "{title} The user lets you give work to these:\n\n{}\n\n{place}Say in which folder work goes \
+         on if it's about something that the user has already. In any other folder than one that \
+         they opened for this, they decide about it each time. Without a folder, it begins in a new, \
+         empty one that goes away after a while.\n\nWhat's about the user's own files or projects is \
+         for them, because you can't get to those. Small things that need none of that are quicker \
+         if you do them yourself.",
         takers.join("\n")
     ))
+}
+
+fn lines(folders: &[PathBuf]) -> String {
+    let folders = folders.iter().map(|one| format!("- {}", one.display()));
+    folders.collect::<Vec<_>>().join("\n")
+}
+
+/// Where the others can work.
+async fn places(working: &Working) -> Outcome {
+    let closed = working.closed_folders(FOLDERS).await.map_err(why)?;
+    let said = [
+        (
+            "The user opened these for them, with all that's inside:",
+            working.machine().folders,
+        ),
+        (
+            "Work went on here lately. The user decides each time whether it does again:",
+            closed,
+        ),
+    ];
+    let said = said.iter().filter(|(_, folders)| !folders.is_empty());
+    let said = said.map(|(words, folders)| format!("{words}\n\n{}", lines(folders)));
+    let said: Vec<_> = said.collect();
+    Ok(match &said[..] {
+        [] => "No work went on in any folder of the user yet. Ask them for the path.".into(),
+        said => said.join("\n\n"),
+    })
 }
 
 /// How far some work is.
