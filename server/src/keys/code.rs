@@ -109,7 +109,7 @@ mod tests {
         assert_ne!(new_key().1, key);
 
         let (name, secret) = (&key[4..16], &key[17..]);
-        for wrong in [
+        for (nth, wrong) in [
             "",
             "sfk_",
             &key[..key.len() - 1],
@@ -123,8 +123,11 @@ mod tests {
                     .replace(|l: char| l.is_ascii_digit(), "A")
             ),
             &format!("sf-{}", "a".repeat(64)),
-        ] {
-            assert!(read_key(wrong).is_none(), "{wrong}");
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert!(read_key(wrong).is_none(), "wrong key {nth}");
         }
         assert!(is_from_before(&format!("sf-{}", "0f".repeat(32))));
         assert!(!is_from_before(&key));

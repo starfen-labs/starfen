@@ -236,12 +236,15 @@ async fn nothing_answers_without_a_key() {
     let near = format!("{}{last}", &server.key[..server.key.len() - 1]);
     let made_up = format!("sfk_{}_{}", "0".repeat(12), "0".repeat(52));
     let old = format!("sf-{}", "0f".repeat(32));
-    for key in ["", "sf-test", &near, &made_up, &server.key[..40]] {
+    for (nth, key) in ["", "sf-test", &near, &made_up, &server.key[..40]]
+        .into_iter()
+        .enumerate()
+    {
         let answer = with_key(&server, key).await;
         assert_eq!(
             refused(&answer),
             (StatusCode::UNAUTHORIZED, "invalid_api_key"),
-            "{key}"
+            "wrong key {nth}"
         );
         let asks = answer.1["www-authenticate"].to_str().unwrap();
         assert_eq!(asks, r#"DPoP error="invalid_token", algs="ES256""#);

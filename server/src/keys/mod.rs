@@ -973,10 +973,10 @@ mod tests {
         ));
         let (_, other) = code::new_key();
         let same_name = format!("{}{}", &shown[..17], &other[17..]);
-        for wrong in ["", "sf-test", &other, &same_name] {
+        for (nth, wrong) in ["", "sf-test", &other, &same_name].into_iter().enumerate() {
             assert!(
                 matches!(check(&keys, None, wrong, &url, now), Err(Refusal::WrongKey)),
-                "{wrong}"
+                "wrong key {nth}"
             );
         }
         // The token from before is no guess. A client that still has it can send it as often as

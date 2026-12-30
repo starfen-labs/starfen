@@ -193,8 +193,8 @@ async fn it_finds_out_who_the_user_is_and_keeps_nothing_yet() {
         assert!(read.contains(&s[part]), "{part} isn't in {read}");
     }
     let (_, secret) = s["owner.told_secret"].split_once(": ").unwrap();
-    for part in [secret, &s["owner.noted"], "Raw."] {
-        assert!(!read.contains(part), "{part} is in {read}");
+    for (nth, part) in [secret, &s["owner.noted"], "Raw."].into_iter().enumerate() {
+        assert!(!read.contains(part), "part {nth} is in {read}");
     }
     assert_eq!(asked["reasoning"]["effort"], "low");
     assert!(
