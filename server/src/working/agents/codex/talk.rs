@@ -16,16 +16,17 @@ use tokio::{
 use super::{
     history, info, message,
     reader::Reader,
-    server::{self, Server},
+    server::{self, Host, Server},
     text, tools, undo,
 };
 use crate::{
     objects::{Usage, new_id},
     working::{
         agent::{
-            Answer, Ask, Command, File, Info, Message, Permissions, Reply, Setup, Step, Task, Wants,
+            Answer, Ask, Command, File, Info, Message, Permissions, Reply, Setup, Step, Task,
+            TaskKind, Told, Wants,
         },
-        agents::{process::SILENCE, split},
+        agents::{helpers::Helpers, output, process::SILENCE, split},
     },
 };
 
@@ -38,9 +39,12 @@ Both ask the user.";
 
 const INTERRUPTED: &str = "Codex was interrupted.";
 
+/// Gives a thread another name.
+const RENAME: &str = "thread/name/set";
+
 /// Talk with a Codex until it's gone.
 pub async fn talk(
-    program: PathBuf,
+    host: Host,
     mut server: Server,
     setup: Setup,
     mut commands: UnboundedReceiver<Command>,
@@ -48,7 +52,7 @@ pub async fn talk(
 ) {
     let opened = open(&mut server, &setup).await;
     let mut talk = match opened {
-        Ok(opened) => Talk::new(program, server, setup, opened, report),
+        Ok(opened) => Talk::new(host, server, setup, opened, report),
         Err(error) => {
             server.leave();
             return give_up(&error.to_string(), commands, &report).await;
@@ -123,7 +127,7 @@ async fn open(server: &mut Server, setup: &Setup) -> Result<Opened> {
         let copy = server.ask("thread/fork", params).await?;
         if let Some(title) = &setup.title {
             let name = json!({ "threadId": copy["thread"]["id"], "name": title });
-            server.request("thread/name/set", name);
+            server.request(RENAME, name);
         }
         copy
     } else {
@@ -178,6 +182,9 @@ struct Said {
     state: State,
 }
 
+/// A model, how much it thinks, how far it may go, and in which folders.
+type Chosen = (Option<String>, Option<String>, Permissions, Vec<PathBuf>);
+
 #[derive(Clone, Copy, PartialEq)]
 enum State {
     /// It has to wait, because the turn hasn't begun, or can't hear it.
@@ -190,7 +197,7 @@ enum State {
 
 /// What's going on between Starfen and a running Codex.
 struct Talk {
-    program: PathBuf,
+    host: Host,
     server: Server,
     report: UnboundedSender<Step>,
     setup: Setup,
@@ -206,6 +213,12 @@ struct Talk {
     reader: Reader,
     /// Follows its helpers, which have threads of their own. They may ask for something too.
     helpers: Reader,
+    /// What those did and said, by their threads.
+    followed: Helpers,
+    /// Those that it named, as they're listed while they work. Their IDs are their threads.
+    named: Vec<Task>,
+    /// The turns that its helpers are in, by their threads. Only then they're at work.
+    turns: HashMap<String, String>,
     /// What to do with the answers to some of Starfen's requests, by their IDs.
     replies: HashMap<u64, Then>,
     /// What it wants to know, by the ID of the [`Ask`].
@@ -220,23 +233,29 @@ struct Talk {
     is_stopping: bool,
     /// What it hasn't heard yet.
     unheard: VecDeque<Said>,
+    /// What the user had chosen when the turn it's in began. The turn keeps that.
+    began: Option<Chosen>,
     /// The turn it's in, and the newest one.
     turn: Option<String>,
     latest: Option<String>,
     /// The commands that run in the background, after the IDs of their calls.
     background: Vec<(String, Task)>,
+    /// What the commands that still run wrote, by the IDs of their calls.
+    outputs: HashMap<String, String>,
+    /// Those that were told to end. They don't end with an error then.
+    ended: Vec<String>,
 }
 
 impl Talk {
     fn new(
-        program: PathBuf,
+        host: Host,
         server: Server,
         setup: Setup,
         opened: Opened,
         report: UnboundedSender<Step>,
     ) -> Self {
         let mut talk = Self {
-            program,
+            host,
             server,
             report,
             setup,
@@ -252,6 +271,9 @@ impl Talk {
             skills: Value::Null,
             reader: Reader::default(),
             helpers: Reader::default(),
+            followed: Helpers::default(),
+            named: Vec::new(),
+            turns: HashMap::new(),
             replies: HashMap::new(),
             open: HashMap::new(),
             asks: Vec::new(),
@@ -260,9 +282,12 @@ impl Talk {
             is_busy: false,
             is_stopping: false,
             unheard: VecDeque::new(),
+            began: None,
             turn: None,
             latest: None,
             background: Vec::new(),
+            outputs: HashMap::new(),
+            ended: Vec::new(),
         };
         talk.enter(&opened.thread, opened.latest);
         talk.request("model/list", json!({}), |talk, models| {
@@ -281,6 +306,12 @@ impl Talk {
         self.effort = opened["reasoningEffort"].as_str().map(str::to_owned);
         self.latest = latest;
         self.reader = Reader::default();
+        // Its helpers belong to the thread that it had before.
+        self.followed = Helpers::default();
+        self.named.clear();
+        if !mem::take(&mut self.turns).is_empty() {
+            self.tell_background();
+        }
         self.info.context.used = 0;
         self.info.instructions = info::list(&opened["instructionSources"], |path| File {
             path: text(path),
@@ -312,17 +343,23 @@ impl Talk {
 
     /// Something happened.
     fn read(&mut self, method: &str, params: &Value) {
+        // A helper can send one off too, so this can come from any thread.
+        if matches!(method, "item/started" | "item/completed") {
+            self.hear_of_helpers(&params["item"], method == "item/completed");
+        }
         let thread = params["threadId"].as_str();
-        if thread.is_some_and(|thread| thread != self.thread) {
-            self.helpers.read(method, params);
-            return;
+        if let Some(helper) = thread.filter(|thread| *thread != self.thread) {
+            return self.follow(helper, method, params);
         }
         match method {
             "turn/started" => {
                 let turn = text(&params["turn"]["id"]);
                 self.latest = Some(turn.clone());
                 self.turn = Some(turn);
-                self.is_busy = true;
+                // One that began elsewhere is taken as it is.
+                if !mem::replace(&mut self.is_busy, true) {
+                    self.began = Some(self.chosen());
+                }
                 // Before its first turn, nobody could go on with it.
                 self.report(Step::Session(Some(self.thread.clone())));
                 self.report(Step::Began);
@@ -367,15 +404,157 @@ impl Talk {
                 self.open.retain(|_, open| open.id != params["requestId"]);
                 self.asks.retain(|ask| self.open.contains_key(&ask.id));
             }
+            "item/commandExecution/outputDelta" => {
+                let kept = self.outputs.entry(text(&params["itemId"])).or_default();
+                output::add(kept, params["delta"].as_str().unwrap_or_default());
+            }
             "item/completed" if self.is_in_background(&params["item"]["id"]) => {
+                self.end_behind(&params["item"]);
                 self.look_at_background(Vec::new());
             }
             _ => {
+                if method == "item/completed" {
+                    self.outputs.remove(&text(&params["item"]["id"]));
+                }
                 for step in self.reader.read(method, params) {
                     self.report(step);
                 }
             }
         }
+    }
+
+    /// A call that sends helpers off, or goes on with some, says what they're called and asked.
+    fn hear_of_helpers(&mut self, item: &Value, is_done: bool) {
+        match item["type"].as_str() {
+            Some("subAgentActivity") => {
+                let thread = text(&item["agentThreadId"]);
+                match item["kind"].as_str() {
+                    Some("started" | "interacted") => {
+                        self.name(&thread, &text(&item["agentPath"]), None);
+                    }
+                    // Its own thread says so before, and how it ended. This is for if that's lost.
+                    Some(how @ ("completed" | "interrupted")) if is_done => {
+                        self.end_helper(&thread, how, None);
+                    }
+                    _ => {}
+                }
+            }
+            Some("collabAgentToolCall") => {
+                if let Some(asked) = item["prompt"].as_str() {
+                    let mut lines = asked.lines().map(str::trim);
+                    let first = lines.find(|line| !line.is_empty()).unwrap_or_default();
+                    for thread in item["receiverThreadIds"].as_array().into_iter().flatten() {
+                        self.name(&text(thread), first, Some(asked));
+                    }
+                }
+                // Only a call that waited for them, or closed them, knows how they are now.
+                let is_news = matches!(item["tool"].as_str(), Some("wait" | "closeAgent"));
+                let states = item["agentsStates"]
+                    .as_object()
+                    .filter(|_| is_done && is_news);
+                for (thread, state) in states.into_iter().flatten() {
+                    let how = match state["status"].as_str() {
+                        Some("completed") => "completed",
+                        Some("errored") => "failed",
+                        Some("interrupted" | "shutdown" | "notFound") => "interrupted",
+                        _ => continue,
+                    };
+                    let said = state["message"].as_str().map(str::to_owned);
+                    self.end_helper(thread, how, said);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// A helper is called this from now on. It's listed as soon as it's at work.
+    fn name(&mut self, thread: &str, description: &str, asked: Option<&str>) {
+        if thread.is_empty() || thread == self.thread {
+            return;
+        }
+        self.followed.begin(thread, "", asked.map(str::to_owned));
+        match self.named.iter_mut().find(|task| task.id == thread) {
+            Some(task) if task.description == description => return,
+            Some(task) => description.clone_into(&mut task.description),
+            None => self.named.push(Task {
+                kind: Some(TaskKind::Agent),
+                ..Task::new(thread.to_owned(), description.to_owned())
+            }),
+        }
+        if self.turns.contains_key(thread) {
+            self.tell_background();
+        }
+    }
+
+    /// Something happened in the thread of a helper. That's for who looks at it, and if it asks.
+    fn follow(&mut self, helper: &str, method: &str, params: &Value) {
+        let (turn, item) = (&params["turn"], &params["item"]);
+        match method {
+            "turn/started" => {
+                self.turns.insert(helper.to_owned(), text(&turn["id"]));
+                if let Some(task) = self.named.iter_mut().find(|task| task.id == helper) {
+                    task.started_at = turn["startedAt"].as_i64();
+                    self.tell_background();
+                }
+            }
+            "turn/completed" => {
+                let how = turn["status"].as_str().unwrap_or_default();
+                let error = turn["error"]["message"].as_str().map(str::to_owned);
+                self.end_helper(helper, how, error);
+            }
+            "thread/closed" => self.end_helper(helper, "interrupted", None),
+            "item/completed" if item["type"] == "agentMessage" => {
+                if !self.followed.has(helper) {
+                    self.followed.begin(helper, "", None);
+                }
+                self.followed.says(helper, &text(&item["text"]));
+            }
+            _ => {}
+        }
+        for step in self.helpers.read(method, params) {
+            if !self.followed.has(helper) {
+                self.followed.begin(helper, "", None);
+            }
+            match step {
+                Step::Call { id, action, .. } | Step::CallReady { id, action, .. } => {
+                    self.followed.does(helper, &id, action);
+                }
+                Step::CallDone { id, failed, .. } => self.followed.did(helper, &id, failed),
+                _ => {}
+            }
+        }
+    }
+
+    /// A helper isn't at work anymore. `how` is what its turn came to, and `said` what that says.
+    fn end_helper(&mut self, thread: &str, how: &str, said: Option<String>) {
+        if self.turns.remove(thread).is_none() {
+            return;
+        }
+        let mut told = self.followed.end(thread).unwrap_or_default();
+        let Some(task) = self.named.iter().find(|task| task.id == thread).cloned() else {
+            return;
+        };
+        match how {
+            "completed" => {
+                told.output = told.output.or(said);
+                self.report(Step::Ended { task, told });
+            }
+            // Why it failed says more than what it said last.
+            "failed" => {
+                let output = said.or(told.output);
+                self.report(Step::Broke { task, output });
+            }
+            _ => {}
+        }
+        self.tell_background();
+    }
+
+    /// What goes on in the background: its commands, and its helpers that are at work.
+    fn tell_background(&self) {
+        let commands = self.background.iter().map(|(_, task)| task.clone());
+        let at_work = |task: &&Task| self.turns.contains_key(&task.id);
+        let helpers = self.named.iter().filter(at_work).cloned();
+        self.report(Step::Background(commands.chain(helpers).collect()));
     }
 
     /// It wants to know something.
@@ -415,7 +594,7 @@ impl Talk {
         match command {
             Command::Say(message) => self.hear_user(message),
             Command::Answer { ask, answer } => self.answer(&ask, answer),
-            // Its next turn begins with all of these.
+            // Its next turn begins with all of these. The one that runs can't have them.
             Command::SetPermissions(permissions) => self.setup.permissions = permissions,
             Command::SetFolders(folders) => self.setup.folders = folders,
             Command::SetModel(model) => {
@@ -426,8 +605,12 @@ impl Talk {
                 self.setup.effort = effort;
                 self.think();
             }
+            Command::SetTitle(title) => {
+                let name = json!({ "threadId": self.thread, "name": title });
+                self.server.request(RENAME, name);
+            }
             Command::AskQuota(reply) => {
-                self.request("account/rateLimits/read", json!({}), |_, answer| {
+                self.request(info::USAGE, json!({}), |_, answer| {
                     if let Ok(answer) = answer {
                         let _ = reply.send(info::quota(&answer));
                     }
@@ -443,15 +626,33 @@ impl Talk {
                 only_look,
                 reply,
             } => {
-                let (program, thread) = (self.program.clone(), self.thread.clone());
+                let (host, thread) = (self.host.clone(), self.thread.clone());
                 tokio::spawn(async move {
-                    let files = undo::undo(&program, &thread, &message, only_look).await;
+                    let files = undo::undo(&host, &thread, &message, only_look).await;
                     let _ = reply.send(files.map_err(|error| error.to_string()));
                 });
             }
-            Command::StopTask(id) => self.end_task(&id),
-            // It decides that itself.
-            Command::LetGo(_) => {}
+            // A helper is stopped the way Codex itself is: in the turn that it's in.
+            Command::StopTask(id) => match self.turns.get(&id) {
+                Some(turn) => {
+                    let params = json!({ "threadId": id, "turnId": turn });
+                    self.server.request("turn/interrupt", params);
+                }
+                None => self.end_task(&id),
+            },
+            Command::AskOutput { task, reply } => {
+                let mut behind = self.background.iter();
+                let call = behind.find(|(_, one)| one.id == task).map(|(call, _)| call);
+                if let Some(told) = self.followed.told(&task) {
+                    let _ = reply.send(told);
+                } else if call.is_some() {
+                    let written = call.and_then(|call| self.outputs.get(call));
+                    let wrote = output::plain(written.map_or("", |it| it), false);
+                    let _ = reply.send(Told::wrote(wrote));
+                }
+            }
+            // It decides that itself, and has the tools it came with.
+            Command::LetGo(_) | Command::Offer(_) => {}
             Command::Stop => self.stop(),
         }
     }
@@ -504,8 +705,11 @@ impl Talk {
     }
 
     /// Let the turn hear what the user said since it began. It takes that in between two steps, and
-    /// tells when.
+    /// tells when. After a change it doesn't: the turn has to end for that, so this begins the next.
     fn steer(&mut self, place: usize) {
+        if self.began != Some(self.chosen()) {
+            return;
+        }
         let (Some(turn), Some(said)) = (&self.turn, self.unheard.get_mut(place)) else {
             return;
         };
@@ -551,6 +755,7 @@ impl Talk {
     /// Begin a turn. It then tells by itself what happens.
     fn begin(&mut self, method: &str, params: Value) {
         self.is_busy = true;
+        self.began = Some(self.chosen());
         let params = self.on_thread(params);
         self.request(method, params, |talk, answer| {
             if let Err(error) = answer {
@@ -583,6 +788,11 @@ impl Talk {
             });
         }
         self.look_at_background(if was_interrupted { open } else { Vec::new() });
+        // A helper that it named, and that isn't at work by now, isn't coming anymore.
+        let is_idle = |task: &mut Task| !self.turns.contains_key(&task.id);
+        for task in self.named.extract_if(.., is_idle) {
+            self.followed.end(&task.id);
+        }
         // Older versions don't tell that they heard something.
         while self
             .unheard
@@ -612,18 +822,24 @@ impl Talk {
             let asked = self.asked.remove(at);
             return match asked.wants {
                 Wants::Permission { .. } => self.decide(asked.call, answer),
-                Wants::Choice => self.choose(asked, answer),
+                Wants::Choice | Wants::Output => self.choose(asked, answer),
             };
         }
         let Some(request) = self.open.remove(ask) else {
             return;
         };
         // It has to know this before it goes on.
-        if let Answer::No(Some(words)) = &answer {
-            self.hear_user(Message {
-                text: words.clone(),
-                attachments: Vec::new(),
-            });
+        let message = |words: &String| Message {
+            text: words.clone(),
+            attachments: Vec::new(),
+        };
+        match &answer {
+            Answer::No(Some(words)) => self.hear_user(message(words)),
+            Answer::Undecided(words) => {
+                let words = words.as_ref().map(message);
+                self.say(message::write_undecided(words, &self.skills));
+            }
+            _ => {}
         }
         let result = tools::answer(&request.method, &request.params, &answer);
         self.server.answer(&request.id, result);
@@ -655,7 +871,7 @@ impl Talk {
         let permissions = match answer {
             Answer::Yes => Permissions::ApprovalRequired,
             Answer::Always => Permissions::AutoAcceptEdits,
-            Answer::No(Some(text)) => {
+            Answer::No(Some(text)) | Answer::Undecided(Some(text)) => {
                 let attachments = Vec::new();
                 return self.hear_user(Message { text, attachments });
             }
@@ -764,6 +980,23 @@ impl Talk {
             .any(|(call, _)| item == call.as_str())
     }
 
+    /// A command in the background is over.
+    fn end_behind(&mut self, item: &Value) {
+        let call = text(&item["id"]);
+        let written = self.outputs.remove(&call);
+        let mut behind = self.background.iter();
+        let Some((_, task)) = behind.find(|(one, _)| *one == call).cloned() else {
+            return;
+        };
+        let was_told = self.ended.contains(&task.id);
+        self.ended.retain(|id| *id != task.id);
+        if !was_told && item["exitCode"].as_i64().is_some_and(|code| code != 0) {
+            let whole = item["aggregatedOutput"].as_str().map(str::to_owned);
+            let output = whole.or(written).map(|all| output::plain(&all, false));
+            self.report(Step::Broke { task, output });
+        }
+    }
+
     /// See which of its commands still run. Those of the calls in `stop` should not.
     fn look_at_background(&mut self, stop: Vec<String>) {
         let params = self.on_thread(json!({}));
@@ -773,22 +1006,25 @@ impl Talk {
             move |talk, answer| {
                 let mut running = info::list(&answer.unwrap_or_default()["data"], |one| {
                     let command = tools::script(&text(&one["command"]));
-                    let task = Task::new(text(&one["processId"]), command);
+                    let task = Task {
+                        kind: Some(TaskKind::Command),
+                        ..Task::new(text(&one["processId"]), command)
+                    };
                     (text(&one["itemId"]), task)
                 });
                 for (_, task) in running.extract_if(.., |(call, _)| stop.contains(call)) {
                     talk.end_task(&task.id);
                 }
                 if running != talk.background {
-                    let tasks = running.iter().map(|(_, task)| task.clone()).collect();
                     talk.background = running;
-                    talk.report(Step::Background(tasks));
+                    talk.tell_background();
                 }
             },
         );
     }
 
     fn end_task(&mut self, id: &str) {
+        self.ended.push(id.into());
         let params = self.on_thread(json!({ "processId": id }));
         self.server
             .request("thread/backgroundTerminals/terminate", params);
@@ -824,6 +1060,18 @@ impl Talk {
         self.info.model = known.map_or(model, |known| known.name.clone());
         self.info.effort = effort.unwrap_or_default();
         self.report(Step::Info(self.info.clone()));
+    }
+
+    /// What the user chose, as far as a turn begins with that.
+    fn chosen(&self) -> Chosen {
+        let Setup {
+            model,
+            effort,
+            permissions,
+            folders,
+            ..
+        } = &self.setup;
+        (model.clone(), effort.clone(), *permissions, folders.clone())
     }
 
     /// The model it uses now, and how much that thinks.

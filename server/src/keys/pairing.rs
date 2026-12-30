@@ -55,8 +55,9 @@ pub struct Asking {
     /// What it calls itself. Nothing proves that.
     pub name: String,
     pub platform: String,
-    /// Of the key pair it keeps to itself. Its key will work with nothing else.
-    pub thumbprint: String,
+    /// Of the key pair it keeps to itself. Its key will work with nothing else. A browser on the
+    /// local network can't keep one, so its key works by itself.
+    pub thumbprint: Option<String>,
     /// The network address it came from, if a proxy told.
     pub source: Option<String>,
     /// The digits that it shows too.
@@ -67,7 +68,7 @@ pub struct Asking {
 pub struct Device<'a> {
     pub name: &'a str,
     pub platform: &'a str,
-    pub thumbprint: &'a str,
+    pub thumbprint: Option<&'a str>,
     pub source: Option<&'a str>,
 }
 
@@ -169,8 +170,14 @@ impl Pairings {
         }
         let check = match &pairing.step {
             Step::Waiting => code::new_check(),
-            // The same device asks again, because the answer never reached it.
-            Step::Claimed(asking) if asking.thumbprint == device.thumbprint => asking.check.clone(),
+            // The same device asks again, because the answer never reached it. Without a key pair
+            // nothing shows that it's the same one, so the first is the only one.
+            Step::Claimed(asking)
+                if device.thumbprint.is_some()
+                    && asking.thumbprint.as_deref() == device.thumbprint =>
+            {
+                asking.check.clone()
+            }
             _ => return None,
         };
         let claim = format!("sfc_{}", code::random(52));
@@ -178,7 +185,7 @@ impl Pairings {
             claim: code::hash(&claim),
             name: device.name.to_owned(),
             platform: device.platform.to_owned(),
-            thumbprint: device.thumbprint.to_owned(),
+            thumbprint: device.thumbprint.map(str::to_owned),
             source: device.source.map(str::to_owned),
             check,
         };
@@ -244,13 +251,13 @@ impl Pairings {
         self.0.retain(|pairing| !is_theirs(pairing));
     }
 
-    /// A device comes for its key, with what it got for the code.
-    pub fn collect(&mut self, claim: &str, thumbprint: &str, now: i64) -> Found {
+    /// A device comes for its key, with what it got for the code, and the key pair it sent it with.
+    pub fn collect(&mut self, claim: &str, thumbprint: Option<&str>, now: i64) -> Found {
         let hash = code::hash(claim);
         let is_this = |pairing: &Pairing| {
             let asking = pairing.asking();
             asking.is_some_and(|asking| {
-                bool::from(asking.claim.ct_eq(&hash)) && asking.thumbprint == thumbprint
+                bool::from(asking.claim.ct_eq(&hash)) && asking.thumbprint.as_deref() == thumbprint
             })
         };
         let Some(at) = self.0.iter().position(is_this) else {
@@ -274,21 +281,47 @@ mod tests {
 
     const HERE: &str = "http://127.0.0.1:7827";
     const THERE: &str = "https://mac.example.ts.net";
+    const NEAR: &str = "http://192.168.1.23:7827";
 
     fn phone() -> Device<'static> {
         Device {
             name: "iPhone",
             platform: "iOS",
-            thumbprint: "phone",
+            thumbprint: Some("phone"),
             source: Some("100.64.0.7"),
         }
     }
 
     fn other() -> Device<'static> {
         Device {
-            thumbprint: "other",
+            thumbprint: Some("other"),
             ..phone()
         }
+    }
+
+    #[test]
+    fn a_device_without_a_key_pair_sends_its_code_once() {
+        let mut all = Pairings::default();
+        let offered = all.offer(NEAR, false, None, Scopes::all(), 1000);
+        let (pairing, code) = offered.unwrap();
+        let browser = Device {
+            thumbprint: None,
+            ..phone()
+        };
+        let claim = all.claim(&code, NEAR, &browser, 1001).unwrap();
+        // Nothing shows that a second one is the same device, so it gets nothing.
+        assert!(all.claim(&code, NEAR, &browser, 1002).is_none());
+        assert!(all.claim(&code, NEAR, &phone(), 1002).is_none());
+        assert!(matches!(
+            all.collect(&claim.claim, Some("phone"), 1003),
+            Found::Gone
+        ));
+        assert!(matches!(all.collect(&claim.claim, None, 1003), Found::Wait));
+        all.allow(&pairing.id, None, 1004).unwrap();
+        let Found::Allowed(done) = all.collect(&claim.claim, None, 1005) else {
+            panic!("it was allowed");
+        };
+        assert!(done.asking().unwrap().thumbprint.is_none());
     }
 
     #[test]
@@ -310,7 +343,7 @@ mod tests {
         assert_eq!((&*asking.name, &*asking.platform), ("iPhone", "iOS"));
         assert_eq!(asking.check, check);
         assert!(matches!(
-            all.collect(&claim.claim, "phone", 1011),
+            all.collect(&claim.claim, Some("phone"), 1011),
             Found::Wait
         ));
 
@@ -320,20 +353,20 @@ mod tests {
         assert!(all.allow(&pairing.id, Some("key_mac"), 1021).is_some());
         // Not with another key pair, and not with something made up.
         assert!(matches!(
-            all.collect(&claim.claim, "other", 1021),
+            all.collect(&claim.claim, Some("other"), 1021),
             Found::Gone
         ));
         assert!(matches!(
-            all.collect("sfc_made-up", "phone", 1021),
+            all.collect("sfc_made-up", Some("phone"), 1021),
             Found::Gone
         ));
-        let Found::Allowed(done) = all.collect(&claim.claim, "phone", 1022) else {
+        let Found::Allowed(done) = all.collect(&claim.claim, Some("phone"), 1022) else {
             panic!("the device was allowed");
         };
         assert!(matches!(done.step, Step::Approved(_, Some(ref by)) if by == "key_mac"));
         // Only once.
         assert!(matches!(
-            all.collect(&claim.claim, "phone", 1023),
+            all.collect(&claim.claim, Some("phone"), 1023),
             Found::Gone
         ));
         assert!(all.get(&pairing.id).is_none());
@@ -360,11 +393,11 @@ mod tests {
         let again = all.claim(&code, THERE, &other(), 1004).unwrap();
         assert_eq!(again.check, first.check);
         assert!(matches!(
-            all.collect(&first.claim, "other", 1005),
+            all.collect(&first.claim, Some("other"), 1005),
             Found::Gone
         ));
         assert!(matches!(
-            all.collect(&again.claim, "other", 1005),
+            all.collect(&again.claim, Some("other"), 1005),
             Found::Wait
         ));
 
@@ -376,11 +409,11 @@ mod tests {
         // The device still gets through to hear of it, once.
         assert!(all.expects(THERE, 1006));
         assert!(matches!(
-            all.collect(&again.claim, "other", 1007),
+            all.collect(&again.claim, Some("other"), 1007),
             Found::Denied
         ));
         assert!(matches!(
-            all.collect(&again.claim, "other", 1008),
+            all.collect(&again.claim, Some("other"), 1008),
             Found::Gone
         ));
         assert!(!all.expects(THERE, 1008));
@@ -407,7 +440,7 @@ mod tests {
         let late = claim.expires_at;
         assert!(all.allow(&pairing.id, None, late).is_none());
         assert!(matches!(
-            all.collect(&claim.claim, "phone", late),
+            all.collect(&claim.claim, Some("phone"), late),
             Found::Gone
         ));
 
@@ -416,7 +449,7 @@ mod tests {
         let claim = all.claim(&code, THERE, &phone(), 3001).unwrap();
         all.allow(&pairing.id, None, 3002).unwrap();
         assert!(matches!(
-            all.collect(&claim.claim, "phone", 3002 + FETCH),
+            all.collect(&claim.claim, Some("phone"), 3002 + FETCH),
             Found::Gone
         ));
 
@@ -445,7 +478,7 @@ mod tests {
         let claim = all.claim(&code, HERE, &phone(), 1001).unwrap();
         assert!(claim.check.is_none());
         assert!(matches!(
-            all.collect(&claim.claim, "phone", 1002),
+            all.collect(&claim.claim, Some("phone"), 1002),
             Found::Allowed(_)
         ));
 

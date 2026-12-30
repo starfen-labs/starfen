@@ -4,19 +4,19 @@
 use std::sync::Arc;
 
 use axum::{Json, extract::State};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{
     Result,
     error::Error,
     extract::{Body, Path, Query},
-    paging::{self, Paging},
+    paging::{self, Entry, List, Paging},
 };
 use crate::{
     objects::{Conversation, Invalid, Item, Metadata},
     store::{Listing, Store},
-    working::Working,
+    working::{Doing, Working},
 };
 
 #[derive(Deserialize)]
@@ -38,12 +38,27 @@ pub struct Include {
     include: Option<String>,
 }
 
+/// A conversation, with what its agent is doing, and what that tells about itself.
+#[derive(Serialize)]
+pub struct Shown<A> {
+    #[serde(flatten)]
+    conversation: Conversation,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agent: Option<A>,
+}
+
+impl<A: Serialize> Entry for Shown<A> {
+    fn id(&self) -> &str {
+        &self.conversation.id
+    }
+}
+
 /// With an `agent` in its metadata, this also starts that agent.
 pub async fn create(
     State(store): State<Arc<Store>>,
     State(working): State<Arc<Working>>,
     Body(body): Body<Create>,
-) -> Result<Json<Value>> {
+) -> Result<Json<Shown<Value>>> {
     let mut metadata = body.metadata.unwrap_or_default().check()?;
     working.machine().begin(&mut metadata);
     let conversation = Conversation::new(metadata);
@@ -54,22 +69,32 @@ pub async fn create(
     working.check(&conversation)?;
     store.add_conversation(&conversation, &items)?;
     working.open(&conversation)?;
-    Ok(Json(show(&working, &conversation, true)))
+    Ok(show(&working, conversation))
 }
 
 pub async fn list(
     State(store): State<Arc<Store>>,
     State(working): State<Arc<Working>>,
     Query(paging): Query<Paging>,
-) -> Result<Json<Value>> {
-    let conversations = store.conversations(&paging.page()?)?;
-    paging::list(conversations.map(|Listing { data, has_more }| {
-        let data = data.iter().map(|found| show(&working, found, false));
+) -> Result<Json<List<Shown<Doing>>>> {
+    let page = paging.up_to(1_000)?;
+    let version = working.version();
+    let conversations = store.conversations(&page)?;
+    let Json(mut list) = paging::list(conversations.map(|Listing { data, has_more }| {
+        let agents = working.doing(&data);
+        let data = data.into_iter().zip(agents);
+        let data = data.map(|(conversation, agent)| Shown {
+            conversation,
+            agent,
+        });
         Listing {
             data: data.collect(),
             has_more,
         }
-    }))
+    }))?;
+    // If something changed while this read them, they are of no version.
+    list.version = Some(version).filter(|version| *version == working.version());
+    Ok(Json(list))
 }
 
 pub async fn retrieve(
@@ -77,7 +102,7 @@ pub async fn retrieve(
     State(working): State<Arc<Working>>,
     Path(id): Path<String>,
     Query(Include { include }): Query<Include>,
-) -> Result<Json<Value>> {
+) -> Result<Json<Shown<Value>>> {
     let conversation = find(&store, &id)?;
     match include.as_deref() {
         None => {}
@@ -87,7 +112,7 @@ pub async fn retrieve(
             return Err(Invalid::new("include", message).into());
         }
     }
-    Ok(Json(show(&working, &conversation, true)))
+    Ok(show(&working, conversation))
 }
 
 /// Also wakes up the agent, so that a client can have it ready before the user is done typing.
@@ -96,8 +121,9 @@ pub async fn update(
     State(working): State<Arc<Working>>,
     Path(id): Path<String>,
     Body(body): Body<Update>,
-) -> Result<Json<Value>> {
+) -> Result<Json<Shown<Value>>> {
     let mut conversation = find(&store, &id)?;
+    let called = conversation.metadata.get("title").map(str::to_owned);
     if let Some(metadata) = body.metadata {
         conversation.metadata = keep(&conversation.metadata, metadata.check()?);
         working.check(&conversation)?;
@@ -106,21 +132,25 @@ pub async fn update(
         conversation = changed.ok_or_else(|| missing(&id))?;
     }
     working.open(&conversation)?;
-    Ok(Json(show(&working, &conversation, true)))
+    if conversation.metadata.get("title") != called.as_deref() {
+        working.rename(&conversation)?;
+    }
+    Ok(show(&working, conversation))
 }
 
-/// Sends away its agent. The files it worked on stay where they are, and so does what the agent
-/// itself remembers.
+/// Sends away its agent. The user's folders stay as they are, and so does what the agent remembers.
+/// What Starfen made for it goes to the Trash: its own folder, and copies that nobody else was given.
 pub async fn delete(
     State(store): State<Arc<Store>>,
     State(working): State<Arc<Working>>,
     Path(id): Path<String>,
 ) -> Result<Json<Value>> {
+    let conversation = find(&store, &id)?;
     working.close(&id).await;
-    if !store.delete_conversation(&id)? {
-        return Err(missing(&id));
-    }
-    working.tidy(&id);
+    let files = store.delete_conversation(&id)?;
+    let files = files.ok_or_else(|| missing(&id))?;
+    working.leave_workspace(&conversation).await;
+    working.leave_files(&conversation, files).await;
     Ok(Json(json!({
         "id": id,
         "object": "conversation.deleted",
@@ -141,13 +171,12 @@ fn keep(old: &Metadata, mut new: Metadata) -> Metadata {
     new
 }
 
-/// A conversation, with what its agent is doing.
-pub fn show(working: &Working, conversation: &Conversation, with_info: bool) -> Value {
-    let mut shown = json!(conversation);
-    if let Some(agent) = working.view(conversation, with_info) {
-        shown["agent"] = agent;
-    }
-    shown
+pub fn show(working: &Working, conversation: Conversation) -> Json<Shown<Value>> {
+    let agent = working.view(&conversation);
+    Json(Shown {
+        conversation,
+        agent,
+    })
 }
 
 /// Also used by `items`, whose addresses all start with a conversation.

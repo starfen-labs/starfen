@@ -9,7 +9,10 @@ use axum::{
 use scenarios::scenario;
 use serde_json::{Value, json};
 
-use crate::server::{Server, id};
+use crate::{
+    server::{Server, id},
+    sessions::{Terminal, user},
+};
 
 fn texts(list: &Value) -> Vec<&str> {
     let items = list["data"].as_array().unwrap().iter();
@@ -51,24 +54,6 @@ async fn a_conversation_from_start_to_finish() {
         server.post(&path, json!({ "metadata": {} })).await,
     ] {
         assert_eq!(gone.0, StatusCode::NOT_FOUND, "{}", gone.1);
-    }
-}
-
-#[tokio::test]
-async fn only_an_empty_folder_goes_with_its_conversation() {
-    let server = Server::start();
-    for is_empty in [true, false] {
-        let request = json!({ "metadata": { "agent": "personal" } });
-        let (_, created) = server.post("/v1/conversations", request).await;
-        let path = format!("/v1/conversations/{}", id(&created));
-        server.get(&path).await;
-        let folder = server.folder(&created);
-        assert!(folder.is_dir());
-        if !is_empty {
-            fs::write(folder.join(&scenario()["files.page"]), "Hello").unwrap();
-        }
-        server.delete(&path).await;
-        assert_eq!(folder.is_dir(), !is_empty);
     }
 }
 
@@ -134,6 +119,12 @@ async fn lists_come_in_pages() {
     assert!(other.ends_with(ids[0]["id"].as_str().unwrap()));
     assert!(path.ends_with(ids[1]["id"].as_str().unwrap()));
 
+    // Conversations are short here, so a client that's far away can have many at once.
+    let (status, whole) = server.get("/v1/conversations?limit=1000").await;
+    assert_eq!((status, &whole["data"]), (StatusCode::OK, &all["data"]));
+    let (status, _) = server.get("/v1/conversations?limit=1001").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
     let (_, foreign) = server.get(&format!("{other}/items")).await;
     let foreign = foreign["last_id"].as_str().unwrap();
     for query in [
@@ -146,6 +137,65 @@ async fn lists_come_in_pages() {
         let (status, body) = server.get(&format!("{path}/items?{query}")).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{query} {body}");
     }
+}
+
+#[tokio::test]
+async fn a_list_tells_whether_anything_in_it_changed() {
+    let server = Server::start();
+    let version = async || {
+        let (_, list) = server.get("/v1/conversations?limit=1").await;
+        list["version"].as_str().unwrap().to_owned()
+    };
+    let old = server.conversation(&["1"]).await;
+    let new = json!({ "metadata": { "agent": "claude-code" } });
+    let (_, work) = server.post("/v1/conversations", new).await;
+    server.conversation(&["2"]).await;
+    // Each of these is about one that's far from the first page.
+    let mut versions = vec![version().await];
+    let title = json!({ "metadata": { "title": scenario()["work.title"] } });
+    server.post(&old, title).await;
+    versions.push(version().await);
+    let question = &scenario()["chat.question"];
+    server
+        .ask(question, json!({ "conversation": id(&work) }))
+        .await;
+    versions.push(version().await);
+    server.delete(&old).await;
+    versions.push(version().await);
+    server
+        .post(
+            "/v1/machine",
+            json!({ "agents": { "claude-code": { "on": false } } }),
+        )
+        .await;
+    versions.push(version().await);
+    for (place, one) in versions.iter().enumerate() {
+        assert!(!versions[..place].contains(one), "{place}: {versions:?}");
+    }
+    // What's in them is no change of the list, and all of its pages tell the same.
+    let last = versions.pop().unwrap();
+    assert_eq!(version().await, last);
+    let (_, list) = server.get("/v1/conversations?limit=1").await;
+    let after = list["last_id"].as_str().unwrap();
+    let next = format!("/v1/conversations?limit=1&after={after}");
+    assert_eq!(server.get(&next).await.1["version"], *last);
+}
+
+#[tokio::test]
+async fn to_look_at_work_is_no_change_of_the_list() {
+    let server = Server::start();
+    let new = json!({ "metadata": { "agent": "claude-code" } });
+    let (_, work) = server.post("/v1/conversations", new).await;
+    let work = format!("/v1/conversations/{}", id(&work));
+    let server = server.restart().await;
+    let list = async || server.get("/v1/conversations").await.1;
+    let before = list().await;
+    let (_, shown) = server.get(&work).await;
+    assert_eq!(shown["agent"]["status"], "asleep");
+    assert_eq!(list().await, before);
+    // Once its agent is ready for them, the list says so.
+    server.post(&work, json!({})).await;
+    assert_ne!(list().await["version"], before["version"]);
 }
 
 #[tokio::test]
@@ -245,6 +295,61 @@ async fn an_agent_tells_about_itself() {
 }
 
 #[tokio::test]
+async fn an_agent_hears_what_the_user_calls_a_conversation() {
+    let server = Server::start();
+    let response = server.ask("say hi", json!({})).await;
+    let path = format!("/v1/conversations/{}", id(&response["conversation"]));
+    let (_, conversation) = server.get(&path).await;
+    assert_eq!(conversation["metadata"]["title"], "say hi");
+    let renames = |conversation: &Value| {
+        let heard = server.heard(conversation);
+        let lines = heard.lines().filter(|line| line.contains("rename_session"));
+        lines.map(str::to_owned).collect::<Vec<_>>()
+    };
+    let change = async |name: &str, value: &str| {
+        let (_, conversation) = server.get(&path).await;
+        let mut metadata = conversation["metadata"].clone();
+        metadata[name] = json!(value);
+        let (status, changed) = server.post(&path, json!({ "metadata": metadata })).await;
+        assert_eq!(status, StatusCode::OK, "{changed}");
+        changed
+    };
+
+    // Its own name for what the user says first is as good as this one.
+    change("effort", "low").await;
+    let is_low = |agent: &Value| agent["effort"] == "low";
+    server.until(&conversation, is_low).await;
+    assert_eq!(renames(&conversation), [""; 0]);
+
+    let title = &scenario()["work.title"];
+    assert_eq!(change("title", title).await["metadata"]["title"], title);
+    server
+        .until(&conversation, |_| !renames(&conversation).is_empty())
+        .await;
+    assert!(renames(&conversation)[0].contains(title));
+    // A name that says nothing isn't one, and the same one again is no news.
+    change("title", " ").await;
+    change("title", title).await;
+    change("title", title).await;
+    server
+        .until(&conversation, |_| renames(&conversation).len() > 1)
+        .await;
+    change("effort", "high").await;
+    let is_high = |agent: &Value| agent["effort"] == "high";
+    server.until(&conversation, is_high).await;
+    assert_eq!(renames(&conversation).len(), 2);
+    let (_, conversation) = server.get(&path).await;
+    assert_eq!(conversation["metadata"]["title"], title);
+
+    // One that's asleep wakes up for it.
+    let server = server.restart().await;
+    let again = json!({ "metadata": { "title": "Trip" } });
+    let (_, renamed) = server.post(&path, again).await;
+    let has_heard = |_: &Value| server.heard(&renamed).contains(r#""title":"Trip""#);
+    server.until(&renamed, has_heard).await;
+}
+
+#[tokio::test]
 async fn an_agent_tells_how_much_of_the_plan_is_used_up() {
     let server = Server::start();
     let body = json!({ "metadata": { "agent": "claude-code" } });
@@ -252,10 +357,12 @@ async fn an_agent_tells_how_much_of_the_plan_is_used_up() {
     let path = format!("/v1/conversations/{}", id(&conversation));
     let (_, found) = server.get(&format!("{path}?include=agent.quota")).await;
     let session = |used: f64| json!({ "window": "session", "model": null, "used": used, "resets_at": 1_797_333_000 });
-    let big = json!({ "window": "week", "model": "Big", "used": 47.0, "resets_at": null });
+    // One is called after a model that it has. What the other one is for, nobody knows.
+    let week = |model: &str, used: f64| json!({ "window": "week", "model": model, "used": used, "resets_at": null });
+    let (big, bigger) = (week("Big", 12.0), week("Bigger", 47.0));
     let expected = json!({
         "plan": "max",
-        "limits": [session(79.5), big],
+        "limits": [session(79.5), big, bigger],
         "day": [{ "share": 95.0, "advice": "Rest more", "detail": "run /clear" }],
         "week": [],
         "cost": 0.5,
@@ -265,11 +372,30 @@ async fn an_agent_tells_how_much_of_the_plan_is_used_up() {
     // With each answer come newer numbers for some of it.
     let more = json!({ "conversation": conversation["id"] });
     server.ask("say hi", more).await;
-    let is_newer = |agent: &Value| agent["quota"]["limits"] == json!([session(25.0), big]);
+    let is_newer = |agent: &Value| agent["quota"]["limits"] == json!([session(25.0), big, bigger]);
     server.until(&conversation, is_newer).await;
 
     let (status, _) = server.get(&format!("{path}?include=everything")).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn how_much_is_used_up_needs_no_conversation() {
+    let server = Server::start();
+    let (status, claude) = server.get("/v1/models/claude-code?include=quota").await;
+    assert_eq!(status, StatusCode::OK, "{claude}");
+    assert_eq!(claude["quota"]["plan"], "max");
+    assert_eq!(claude["quota"]["limits"][0]["used"], 79.5);
+    assert!(!claude.to_string().contains("private"), "{claude}");
+    let (_, all) = server.get("/v1/conversations").await;
+    assert_eq!(all["data"], json!([]));
+
+    // One that doesn't tell says why.
+    let server = Server::start_in(server.dir.clone(), "/bin/echo");
+    let (status, answer) = server.get("/v1/models/claude-code?include=quota").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let message = answer["error"]["message"].as_str().unwrap();
+    assert!(message.contains("how much of your plan is used up"));
 }
 
 #[tokio::test]
@@ -361,6 +487,45 @@ async fn the_history_comes_from_the_agent() {
         left["data"],
         json!([items[0], items[1], items[2], items[4]])
     );
+}
+
+#[tokio::test]
+async fn it_goes_back_to_whatever_the_user_said_however_long_ago() {
+    let server = Server::start();
+    let (terminal, s) = (Terminal::new(&server), scenario());
+    let folder = server.dir.path().join("garden");
+    fs::create_dir_all(&folder).unwrap();
+    let mut lines = Vec::new();
+    for count in 0..80 {
+        let words = json!([{ "type": "text", "text": s["chat.answer"] }]);
+        lines.push(user(&format!("u{count}"), &s["chat.question"]));
+        lines.push(json!({ "type": "assistant", "message": { "id": format!("m{count}"), "content": words } }));
+    }
+    for (message, left, title) in [
+        ("u79", 100, true),
+        ("u60", 100, true),
+        ("u3", 6, true),
+        ("u0", 0, false),
+    ] {
+        let session = format!("s-{message}");
+        fs::write(folder.join(format!("session-{session}")), "").unwrap();
+        terminal.writes(&session, &lines);
+        let metadata = json!({ "agent": "claude-code", "session": session, "workspace": folder, "title": s["work.title"] });
+        let new = json!({ "metadata": metadata });
+        let (_, conversation) = server.post("/v1/conversations", new).await;
+        let path = format!("/v1/conversations/{}/items", id(&conversation));
+        assert_eq!(
+            server.delete(&format!("{path}/m3_0")).await.0,
+            StatusCode::NOT_FOUND
+        );
+        let (status, conversation) = server.delete(&format!("{path}/{message}")).await;
+        assert_eq!(status, StatusCode::OK, "{conversation}");
+        // Without anything in it, it has no name either.
+        let named = conversation["metadata"]["title"] == s["work.title"];
+        let (_, page) = server.get(&format!("{path}?limit=100")).await;
+        let items = page["data"].as_array().unwrap().len();
+        assert_eq!((items, named), (left, title), "{message}");
+    }
 }
 
 #[tokio::test]

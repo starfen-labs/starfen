@@ -1,7 +1,7 @@
 //! `/v1/providers`: where the Personal Agent's models come from. OpenAI's API has no place for this.
 //! Keys and tokens only ever go in here, and never come out again.
 
-use std::sync::Arc;
+use std::{num::NonZeroU16, sync::Arc};
 
 use axum::{
     Json,
@@ -33,8 +33,6 @@ pub struct Create {
     name: Option<String>,
     url: String,
     key: Option<String>,
-    /// For a server that signed its certificate itself.
-    insecure: Option<bool>,
 }
 
 /// Add an address that speaks OpenAI's Responses API, or the one of Anthropic. It has to answer with
@@ -44,10 +42,7 @@ pub async fn create(
     Body(new): Body<Create>,
 ) -> Result<Json<Value>> {
     let (name, key) = (new.name.unwrap_or_default(), new.key.unwrap_or_default());
-    let insecure = new.insecure == Some(true);
-    let id = personal
-        .add_provider(&name, &new.url, &key, insecure)
-        .await?;
+    let id = personal.add_provider(&name, &new.url, &key).await?;
     let mut all = personal.providers.list().into_iter();
     Ok(Json(all.find(|one| one["id"] == *id).unwrap_or_default()))
 }
@@ -91,6 +86,9 @@ pub async fn delete(
 pub struct SignIn {
     /// Sign in to an account that isn't there yet.
     another: Option<bool>,
+    /// Where the client itself waits for the user to come back, on the computer with the browser. It
+    /// then asks for the same address here.
+    port: Option<NonZeroU16>,
 }
 
 /// Answers with the address of OpenAI's page where the user signs in to a ChatGPT account. Before
@@ -101,10 +99,11 @@ pub async fn sign_in(
     headers: HeaderMap,
     Body(body): Body<SignIn>,
 ) -> Result<Json<Value>> {
-    // It has to be this computer, as the browser sees it.
+    // It has to be the computer with the browser, as that sees it. Usually, it's this one.
     let host = headers.get(HOST).and_then(|host| host.to_str().ok());
-    let port = host.and_then(|host| host.rsplit_once(':')?.1.parse::<u16>().ok());
-    let callback = format!("http://127.0.0.1:{}{CALLBACK}", port.unwrap_or(80));
+    let own = || host?.rsplit_once(':')?.1.parse().ok();
+    let port = body.port.map(NonZeroU16::get).or_else(own).unwrap_or(80);
+    let callback = format!("http://127.0.0.1:{port}{CALLBACK}");
     let url = personal
         .providers
         .sign_in(&id, callback, body.another == Some(true))?;

@@ -20,18 +20,6 @@ pub enum Responses {
     Others,
 }
 
-/// What OpenAI has under the same roof, but that can't hold a conversation.
-const NO_TALKERS: [&str; 8] = [
-    "audio",
-    "image",
-    "instruct",
-    "realtime",
-    "search",
-    "speech",
-    "transcribe",
-    "tts",
-];
-
 /// OpenAI keeps some groups for its own tools, such as `web` and `computer`. So all of ours begin
 /// like this.
 const OURS: &str = "starfen_";
@@ -115,21 +103,24 @@ impl Format for Responses {
         }
     }
 
+    /// With a key, it doesn't say what a model is for, so all of them are there. With a ChatGPT plan, the
+    /// list has another shape: there, OpenAI says who comes first, and who takes over from an old one.
     fn models(&self, list: &Value) -> Option<Vec<Model>> {
-        // With a ChatGPT plan, the list has another shape than with a key.
-        if let Some(models) = list["models"].as_array() {
-            let is_listed =
-                |model: &&Value| model["visibility"].as_str().is_none_or(|it| it == "list");
-            return Some(models.iter().filter(is_listed).filter_map(read).collect());
-        }
-        let mut models: Vec<_> = list["data"].as_array()?.iter().filter_map(read).collect();
-        // Many servers also have some that only turn text into numbers.
-        models.retain(|model| !model.id.contains("embed"));
-        if *self == Self::OpenAi {
-            let talks =
-                |id: &str| id.starts_with("gpt-") && !NO_TALKERS.iter().any(|no| id.contains(no));
-            models.retain(|model| talks(&model.id));
-            models.sort_by(|a, b| b.id.cmp(&a.id));
+        let Some(found) = list["models"].as_array() else {
+            return Some(list["data"].as_array()?.iter().filter_map(read).collect());
+        };
+        let mut found: Vec<_> = found.iter().collect();
+        found.sort_by_key(|one| one["priority"].as_i64().unwrap_or(i64::MAX));
+        let models = found.into_iter().filter_map(|one| {
+            let mut model = read(one)?;
+            if one["visibility"].as_str().is_some_and(|it| it != "list") {
+                model.next = Some(one["upgrade"]["model"].as_str()?.to_owned());
+            }
+            Some(model)
+        });
+        let mut models: Vec<_> = models.collect();
+        if let Some(first) = models.iter_mut().find(|model| model.is_offered()) {
+            first.is_default = true;
         }
         Some(models)
     }
@@ -376,6 +367,7 @@ fn read(found: &Value) -> Option<Model> {
             .find_map(|size| found[*size].as_u64())
             .unwrap_or_default(),
         id,
+        ..Model::default()
     })
 }
 
@@ -440,6 +432,41 @@ mod tests {
     use scenarios::scenario;
 
     use super::*;
+
+    /// What counts is what the list says, and never what a model is called.
+    #[test]
+    fn a_plan_says_who_comes_first_and_who_takes_over() {
+        let s = scenario();
+        let one = |role: &str, place: u32, shown: &str, next: Option<&str>| {
+            let next = next.map(|role| json!({ "model": s[role] }));
+            json!({ "slug": s[role], "priority": place, "visibility": shown, "upgrade": next })
+        };
+        let list = json!({ "models": [
+            one("models.old", 0, "hide", Some("models.fast")),
+            one("models.plain", 1, "hide", None),
+            one("models.strong", 3, "list", None),
+            one("models.fast", 2, "list", Some("models.newer")),
+        ] });
+        let models = Responses::OpenAi.models(&list).unwrap();
+        let models = models
+            .iter()
+            .map(|one| (&*one.id, one.is_default, one.next.as_deref()));
+        let expected = [
+            (&s["models.old"], false, Some(&s["models.fast"])),
+            (&s["models.fast"], true, None),
+            (&s["models.strong"], false, None),
+        ];
+        assert_eq!(models.collect::<Vec<_>>(), expected);
+
+        // With a key, there are only IDs, so all of them are there as they came.
+        let ids = ["models.fast", "service.name", "models.strong"].map(|role| &s[role]);
+        let data: Vec<_> = ids.iter().map(|id| json!({ "id": id })).collect();
+        for kind in [Responses::OpenAi, Responses::Others] {
+            let models = kind.models(&json!({ "data": data })).unwrap();
+            assert!(models.iter().all(|one| !one.is_default && one.is_offered()));
+            assert_eq!(models.iter().map(|one| &*one.id).collect::<Vec<_>>(), ids);
+        }
+    }
 
     #[test]
     fn openai_has_groups_and_others_have_long_names() {

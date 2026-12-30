@@ -9,22 +9,31 @@ mod error;
 mod extract;
 mod files;
 mod gate;
+mod introduction;
 mod items;
 mod keys;
 mod log;
 mod machine;
 mod models;
 mod needs;
+mod pack;
 mod paging;
 mod pairings;
+mod plain;
 mod playground;
+mod protocol;
 mod providers;
 mod responses;
 mod search;
+mod sessions;
+mod skills;
 mod socket;
+mod states;
 mod uploads;
 mod work;
+mod workspaces;
 
+pub use plain::{Ends, Plain};
 pub use socket::Owners;
 
 use std::sync::Arc;
@@ -37,7 +46,12 @@ use axum::{
 };
 
 use crate::{
-    computers::Computers, keys::Keys, personal::Personal, store::Store, tailscale::Tailscale,
+    computers::Computers,
+    keys::Keys,
+    network::Network,
+    personal::{LARGEST_BUNDLE, Personal},
+    store::Store,
+    tailscale::Tailscale,
     working::Working,
 };
 use error::Error;
@@ -53,23 +67,29 @@ struct App {
     computers: Arc<Computers>,
     keys: Arc<Keys>,
     tailscale: Arc<Tailscale>,
+    network: Arc<Network>,
 }
 
 /// How large a message can be, with all its pictures.
 const MESSAGE: usize = 64 << 20;
 /// How large a file can be, as at OpenAI.
 const FILE: usize = 512 << 20;
+/// How large a skill can be, with all its files and what says where each of them begins.
+const SKILL: usize = LARGEST_BUNDLE + (1 << 20);
 
-/// The same API, by two ways in.
+/// The same API, by three ways in.
 pub struct Api {
     /// For everyone, over the network. Each request needs a key.
     pub network: Router,
+    /// For the local network, over plain HTTP, while the owner lets it in. Each request needs a
+    /// key that was paired there.
+    pub plain: Router,
     /// For the owner, through the socket that only they can open. That needs no key.
     pub owner: Router,
 }
 
-/// A request passes `log`, `gate`, and `auth`, then its handler. An address that takes a key also
-/// needs a line in `needs.rs`, which says what a key must be allowed to do there.
+/// A request passes `log`, `gate`, and `auth`, then its handler, and `pack` makes the answer small.
+/// An address that takes a key needs a line in `needs.rs` too: what a key must be allowed to do.
 pub fn routers(
     store: Arc<Store>,
     working: Arc<Working>,
@@ -77,6 +97,7 @@ pub fn routers(
     computers: Arc<Computers>,
     keys: Arc<Keys>,
     tailscale: Arc<Tailscale>,
+    near: Arc<Network>,
 ) -> Api {
     let app = App {
         store,
@@ -85,6 +106,7 @@ pub fn routers(
         computers,
         keys: keys.clone(),
         tailscale,
+        network: near.clone(),
     };
     let routes = Router::new()
         .route("/v1/models", get(models::list))
@@ -106,7 +128,26 @@ pub fn routers(
             get(connections::list).post(connections::create),
         )
         .route("/v1/connections/{connection}", delete(connections::delete))
+        .route(
+            "/v1/skills",
+            get(skills::list)
+                .post(skills::create)
+                .layer(DefaultBodyLimit::max(SKILL)),
+        )
+        .route(
+            "/v1/skills/{skill}",
+            get(skills::retrieve)
+                .post(skills::update)
+                .delete(skills::delete),
+        )
+        .route("/v1/skills/{skill}/content", get(skills::content))
         .route("/v1/machine", get(machine::retrieve).post(machine::update))
+        .route(
+            "/v1/introduction",
+            get(introduction::retrieve)
+                .post(introduction::create)
+                .put(introduction::keep),
+        )
         .route("/v1/images", get(computers::images))
         .route(
             "/v1/computers",
@@ -158,9 +199,35 @@ pub fn routers(
         )
         .route(
             "/v1/conversations/{conversation}/background/{task}",
-            post(work::let_go).delete(work::stop),
+            get(work::task).post(work::let_go).delete(work::stop),
+        )
+        .route("/v1/workspaces", get(workspaces::list))
+        .route(
+            "/v1/workspaces/{workspace}",
+            get(workspaces::retrieve)
+                .post(workspaces::update)
+                .delete(workspaces::delete),
+        )
+        .route(
+            "/v1/workspaces/{workspace}/restore",
+            post(workspaces::restore),
+        )
+        .route("/v1/sessions", get(sessions::list))
+        .route("/v1/sessions/{session}", get(sessions::retrieve))
+        .route("/v1/sessions/{session}/items", get(sessions::items))
+        .route(
+            "/v1/sessions/{session}/background/{task}",
+            get(sessions::task).delete(sessions::forget),
         )
         .route("/v1/search", get(search::search))
+        .route("/v1/states", get(states::list))
+        .route(
+            "/v1/states/{state}",
+            get(states::retrieve)
+                .put(states::replace)
+                .post(states::update)
+                .delete(states::delete),
+        )
         .route(
             "/v1/files",
             get(uploads::list)
@@ -184,9 +251,6 @@ pub fn routers(
         .fallback(async || Error::not_found("There is nothing at this address."))
         .method_not_allowed_fallback(async || Error::method_not_allowed())
         .layer(middleware::from_fn_with_state(keys.clone(), auth::check))
-        // A new device has no key yet. The code is what it has, and then what it got for it.
-        .route("/v1/pairings/claim", post(pairings::claim))
-        .route("/v1/pairings/claim/key", post(pairings::collect))
         // Files look for the key themselves, because without it, a browser gets the page.
         .route("/host", any(files::handle))
         .route("/host/", any(files::handle))
@@ -194,22 +258,35 @@ pub fn routers(
         .route("/shared", any(files::handle))
         .route("/shared/", any(files::handle))
         .route("/shared/{*path}", any(files::handle))
+        .layer(middleware::from_fn(pack::answer))
+        // A new device has no key yet. The code is what it has, and then what it got for it.
+        .route("/v1/pairings/claim", post(pairings::claim))
+        .route("/v1/pairings/claim/key", post(pairings::collect))
         // These take no key. The one in a link is enough, and the page has nothing to hide. Coming
         // back from OpenAI takes a secret that only OpenAI knows.
         .route("/links/{key}/{*path}", get(files::linked))
         .route(providers::CALLBACK, get(providers::signed_in))
-        .route("/", get(playground::show))
+        .route(
+            "/",
+            get(playground::show).layer(middleware::from_fn(pack::answer)),
+        )
         .route(playground::ASSET_PATHS[0], get(playground::asset))
         .route(playground::ASSET_PATHS[1], get(playground::asset))
         .route(playground::ASSET_PATHS[2], get(playground::asset))
         .route(playground::ASSET_PATHS[3], get(playground::asset))
+        .layer(middleware::from_fn(protocol::tell))
         .with_state(app);
     let network = middleware::from_fn_with_state(keys.clone(), gate::check);
+    let plain = middleware::from_fn_with_state(near, gate::plain);
     let owner = middleware::from_fn_with_state(keys, gate::owner);
     Api {
         network: routes
             .clone()
             .layer(network)
+            .layer(middleware::from_fn(log::record)),
+        plain: routes
+            .clone()
+            .layer(plain)
             .layer(middleware::from_fn(log::record)),
         owner: routes.layer(owner).layer(middleware::from_fn(log::record)),
     }

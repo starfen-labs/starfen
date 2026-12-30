@@ -73,13 +73,8 @@ impl Scope for OwnComputer {
     }
 
     fn tools(&self) -> Vec<Tool> {
-        let tool = |id: &str, name: &str, about: &str, mut input: Value, needs: &[&str]| {
-            input["computer"] = json!({
-                "type": "string",
-                "description": "Only if you want to use another one than your own: its name.",
-            });
-            Tool::new(id, name, about, input, needs)
-        };
+        // They're all for its own one. It has no way to name another.
+        let tool = Tool::new;
         vec![
             tool(
                 "start",
@@ -176,7 +171,7 @@ impl Scope for OwnComputer {
     }
 
     fn describe(&self, call: Call, agent: &Personal) -> Action {
-        let computer = find(call, agent).ok().flatten();
+        let computer = agent.computer();
         let name = computer.as_ref().map(|one| one.about().name);
         let name = name.unwrap_or_else(|| "its computer".into());
         let (kind, about) = match call.tool {
@@ -211,7 +206,8 @@ impl Scope for OwnComputer {
             if call.tool == "start" {
                 return start(call, turn).await;
             }
-            let computer = find(call, &turn.agent)?.ok_or("You have none yet. Start it first.")?;
+            let computer = turn.agent.computer();
+            let computer = computer.ok_or("You have none yet. Start it first.")?;
             let all = &turn.agent.computers;
             if call.tool == "stop" {
                 all.stop(&computer).map_err(say_why)?;
@@ -247,30 +243,13 @@ impl Scope for OwnComputer {
     }
 }
 
-/// The computer that a call is for. `None` if the agent doesn't have one yet.
-fn find(call: Call, agent: &Personal) -> Result<Option<Arc<Computer>>, String> {
-    let Some(wanted) = call.text("computer") else {
-        return Ok(agent.computer());
-    };
-    let all = agent.computers.all();
-    let is_wanted =
-        |one: &&Arc<Computer>| one.id == wanted || one.about().name.eq_ignore_ascii_case(wanted);
-    let names = || all.iter().map(|one| one.about().name).collect::<Vec<_>>();
-    match all.iter().find(is_wanted) {
-        Some(found) => Ok(Some(found.clone())),
-        None => Err(format!(
-            "There's no computer '{wanted}', only: {}.",
-            names().join(", ")
-        )),
-    }
-}
-
+/// Turn its own one on. If it has none yet, the one that's made here is its own from then on.
 async fn start(call: Call<'_>, turn: &Turn) -> Outcome {
     let agent = &turn.agent;
-    let computer = match find(call, agent)? {
+    let computer = match agent.computer() {
         Some(computer) => computer,
         None => {
-            let new = agent.computers.create(None, None, None).map_err(say_why)?;
+            let new = agent.make_computer(None, None, None).map_err(say_why)?;
             // Now clients can show how far it is.
             turn.describe_again("computer", call);
             new
@@ -601,7 +580,9 @@ async fn hand_over(call: Call<'_>, turn: &Turn, computer: &Arc<Computer>) -> Out
             let words = words.next().and_then(Value::as_str);
             words.unwrap_or(DONE).to_owned()
         }
-        Some(Answer::No(words)) => words.unwrap_or_else(|| NEVER_MIND.into()),
+        Some(Answer::No(words) | Answer::Undecided(words)) => {
+            words.unwrap_or_else(|| NEVER_MIND.into())
+        }
         Some(Answer::Unseen) => {
             return Err(
                 "They can't see your screen where they are now. Tell them what you need, and that \
@@ -609,7 +590,9 @@ async fn hand_over(call: Call<'_>, turn: &Turn, computer: &Arc<Computer>) -> Out
                     .into(),
             );
         }
-        Some(Answer::Yes | Answer::Always) => DONE.into(),
+        Some(Answer::Yes | Answer::Always | Answer::Changed { .. } | Answer::Output(_)) => {
+            DONE.into()
+        }
         None => {
             return Err(
                 "They haven't come yet. Don't wait any longer, and don't try again now. They see \

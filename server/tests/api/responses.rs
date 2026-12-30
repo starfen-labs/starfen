@@ -1,6 +1,6 @@
 //! `/v1/responses`, and the agent that works on them.
 
-use std::{fs, sync::Arc, time::Duration};
+use std::{fs, path::Path, sync::Arc, time::Duration};
 
 use axum::http::StatusCode;
 use scenarios::scenario;
@@ -159,9 +159,15 @@ async fn an_agent_can_start_by_itself() {
     let first = server.ask("later", json!({})).await;
     assert_eq!(said(&first), "Started.");
     let conversation = &first["conversation"];
-    let waits = json!([{ "id": "t1", "description": "Waits", "status": "in_progress" }]);
-    let agent = server.until(conversation, |agent| agent["background"] == waits);
-    assert_eq!(agent.await["status"], "idle");
+    let waits = |agent: &Value| agent["background"][0]["description"] == "Waits";
+    let agent = server.until(conversation, waits).await;
+    assert_eq!(agent["status"], "idle");
+    let task = &agent["background"][0];
+    assert!(
+        task["status"] == "in_progress" && task["started_at"].is_i64(),
+        "{task}"
+    );
+    assert_eq!(task["kind"], "command", "{task}");
 
     fs::write(server.folder(conversation).join("done"), "").unwrap();
     let is_new = |agent: &Value| agent["response"] != first["id"];
@@ -204,6 +210,32 @@ async fn permission_is_asked_and_given() {
 }
 
 #[tokio::test]
+async fn a_response_can_come_without_what_its_calls_gave_back() {
+    let server = Server::start();
+    let first = server.ask("run ls", json!({})).await;
+    let more = json!({ "conversation": first["conversation"] });
+    let answer = answers(&[(&first["output"][1], true)]);
+    let whole = server.ask(answer, more).await;
+    assert_eq!(whole["output"][0]["output"], "ran ls");
+    let mut light = whole.clone();
+    light["output"][0]["output"] = Value::Null;
+    let path = format!("/v1/responses/{}", id(&whole));
+    assert_eq!(server.get(&path).await.1, whole);
+    assert_eq!(server.get(&format!("{path}?omit=output")).await.1, light);
+
+    // Its stream has the call by itself, and once more at the end.
+    let mut events = server.follow(id(&whole), "").await.rest().await;
+    let done = |event: &Value| event["item"]["output"] == "ran ls";
+    let done = events.iter().position(done).unwrap();
+    events[done]["item"]["output"] = Value::Null;
+    events.last_mut().unwrap()["response"] = light;
+    let stream = server.follow(id(&whole), "&omit=output").await;
+    assert_eq!(stream.rest().await, events);
+    let (status, _) = server.get(&format!("{path}?omit=status")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
 async fn permission_can_be_refused() {
     let server = Server::start();
     let first = server.ask("run rm", json!({})).await;
@@ -217,7 +249,7 @@ async fn permission_can_be_refused() {
 }
 
 #[tokio::test]
-async fn a_message_instead_of_an_answer_means_no() {
+async fn a_message_instead_of_an_answer_decides_nothing() {
     let server = Server::start();
     let first = server.ask("run ls", json!({})).await;
     let more = json!({ "conversation": first["conversation"] });
@@ -225,9 +257,11 @@ async fn a_message_instead_of_an_answer_means_no() {
     assert_eq!(said(&second), "Done.");
     let heard = server.heard(&first["conversation"]);
     assert!(heard.contains("\"behavior\":\"deny\""), "{heard}");
-    let instead = format!("instead: {}", &scenario()["chat.more"]);
+    assert!(heard.contains("neither a yes nor a no"), "{heard}");
+    let instead = format!("said this first: {}", &scenario()["chat.more"]);
     assert!(heard.contains(&instead), "{heard}");
 
+    // What was asked is over with that, so nothing old can be allowed later.
     let late = request(answers(&[(&first["output"][1], true)]), more);
     let (status, body) = server.post("/v1/responses", late).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
@@ -442,6 +476,43 @@ async fn the_user_can_say_more_while_an_agent_works() {
 }
 
 #[tokio::test]
+async fn a_question_on_the_side_neither_waits_nor_stays() {
+    let server = Server::start();
+    let background = json!({ "background": true });
+    let mut events = server.ask_and_follow("wait", background).await;
+    let work = events.next().await.unwrap()["response"].clone();
+    events.until("response.output_text.delta").await;
+
+    // It comes with what was asked on the side before, since nobody keeps that but the client.
+    let words = scenario();
+    let input = json!([
+        { "role": "user", "content": &words["chat.hello"] },
+        { "role": "assistant", "content": &words["chat.here"] },
+        { "role": "user", "content": &words["chat.aside"] },
+    ]);
+    let conversation = &work["conversation"];
+    let aside = json!({ "conversation": conversation, "background": true, "store": false });
+    let aside = server.ask(input, aside).await;
+    server.follow(id(&aside), "").await.rest().await;
+    let path = |response: &Value| format!("/v1/responses/{}", id(response));
+    let (_, aside) = server.get(&path(&aside)).await;
+    assert_eq!(aside["status"], "completed");
+    assert_eq!(said(&aside), &words["chat.aside_answer"]);
+    let before = json!([{ "question": &words["chat.hello"], "response": &words["chat.here"] }]);
+    let heard = server.heard(conversation);
+    assert!(heard.contains(&before.to_string()), "{heard}");
+
+    // The agent still works on the same, and the conversation doesn't know of the question.
+    assert_eq!(server.get(&path(&work)).await.1["status"], "in_progress");
+    let items = format!("/v1/conversations/{}/items", id(conversation));
+    let (_, items) = server.get(&items).await;
+    assert!(!items.to_string().contains(&words["chat.aside"]), "{items}");
+    let path = format!("/v1/conversations/{}", id(conversation));
+    let (_, conversation) = server.get(&path).await;
+    assert_eq!(conversation["agent"]["response"], work["id"]);
+}
+
+#[tokio::test]
 async fn a_long_command_makes_way_for_the_user() {
     let server = Server::start();
     let mut events = server
@@ -465,6 +536,136 @@ async fn a_long_command_makes_way_for_the_user() {
 }
 
 #[tokio::test]
+async fn what_runs_in_the_background_tells_what_it_wrote() {
+    let server = Server::start();
+    let first = server.ask("serve", json!({})).await;
+    let conversation = &first["conversation"];
+    let is_behind = |agent: &Value| agent["background"][0]["status"] == "in_progress";
+    server.until(conversation, is_behind).await;
+    let path = format!("/v1/conversations/{}/background/t3", id(conversation));
+    let (_, task) = server.get(&path).await;
+    assert_eq!(task["output"], "ready\n", "{task}");
+    assert_eq!(task["description"], "Serves");
+    assert_eq!(task["command"], "serve");
+    // Its list doesn't say what it is, but a task with a command is one.
+    assert_eq!(task["kind"], "command");
+
+    // It ends with an error. That stays until the user takes it away.
+    let folder = server.folder(conversation);
+    fs::write(folder.join("t3.output"), "ready\nout of luck\n").unwrap();
+    fs::write(folder.join("done"), "").unwrap();
+    let is_broken = |agent: &Value| agent["background"][0]["status"] == "failed";
+    server.until(conversation, is_broken).await;
+    let (_, task) = server.get(&path).await;
+    assert_eq!(task["output"], "ready\nout of luck\n", "{task}");
+    let (_, gone) = server.delete(&path).await;
+    assert_eq!(gone["deleted"], true, "{gone}");
+    let is_gone = |agent: &Value| agent["background"] == json!([]);
+    server.until(conversation, is_gone).await;
+    let (status, _) = server.get(&path).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_helper_in_the_background_tells_what_it_does() {
+    let (server, s) = (Server::start(), scenario());
+    let first = server.ask("help", json!({})).await;
+    let conversation = &first["conversation"];
+    let is_behind = |agent: &Value| agent["background"][0]["kind"] == "agent";
+    let agent = server.until(conversation, is_behind).await;
+    assert_eq!(agent["background"][0]["description"], s["work.helper"]);
+    let path = format!("/v1/conversations/{}/background/h1", id(conversation));
+    let (_, task) = server.get(&path).await;
+    assert_eq!(task["status"], "in_progress", "{task}");
+    assert_eq!(task["asked"], s["work.subtask"]);
+    assert_eq!(task["output"], s["work.helper_says"]);
+    let steps = task["steps"].as_array().unwrap();
+    assert_eq!(steps.len(), 1, "{task}");
+    assert_eq!(steps[0]["type"], "read");
+    assert_eq!(steps[0]["about"], s["files.sheet"]);
+    assert_eq!(steps[0]["status"], "in_progress");
+
+    // It's done, and leaves the list. Who still looks at it reads what it found.
+    fs::write(server.folder(conversation).join("done"), "").unwrap();
+    let is_gone = |agent: &Value| agent["background"] == json!([]);
+    server.until(conversation, is_gone).await;
+    let mut task = server.get(&path).await.1;
+    for _ in 0..100 {
+        if task["status"] == "completed" {
+            break;
+        }
+        sleep(Duration::from_millis(20)).await;
+        task = server.get(&path).await.1;
+    }
+    assert_eq!(task["status"], "completed", "{task}");
+    assert_eq!(task["kind"], "agent");
+    assert_eq!(task["asked"], s["work.subtask"]);
+    assert_eq!(task["output"], s["work.helper_found"]);
+    assert_eq!(task["steps"][0]["status"], "completed");
+}
+
+#[tokio::test]
+async fn a_helper_that_fails_stays_until_it_is_taken_away() {
+    let (server, s) = (Server::start(), scenario());
+    let first = server.ask("say hi", json!({})).await;
+    let conversation = &first["conversation"];
+    // This one is older: its list doesn't say what a task is, only how the task began does.
+    let folder = server.folder(conversation);
+    fs::write(folder.join("old"), "").unwrap();
+    server
+        .ask("help", json!({ "conversation": conversation }))
+        .await;
+    let is_behind = |agent: &Value| agent["background"][0]["kind"] == "agent";
+    server.until(conversation, is_behind).await;
+    // What it said before the line that tells how it began isn't lost.
+    let path = format!("/v1/conversations/{}/background/h1", id(conversation));
+    let (_, task) = server.get(&path).await;
+    assert_eq!(task["output"], s["work.helper_says"], "{task}");
+    assert_eq!(task["asked"], s["work.subtask"]);
+
+    fs::write(folder.join("broken"), "").unwrap();
+    fs::write(folder.join("done"), "").unwrap();
+    let is_broken = |agent: &Value| agent["background"][0]["status"] == "failed";
+    let agent = server.until(conversation, is_broken).await;
+    assert_eq!(agent["background"][0]["kind"], "agent");
+    let (_, task) = server.get(&path).await;
+    assert_eq!(task["output"], s["work.helper_found"], "{task}");
+    let (_, gone) = server.delete(&path).await;
+    assert_eq!(gone["deleted"], true, "{gone}");
+}
+
+#[tokio::test]
+async fn a_helper_can_be_stopped_alone() {
+    let server = Server::start();
+    let first = server.ask("say hi", json!({})).await;
+    let conversation = &first["conversation"];
+    // This one stays at work until it's told to stop.
+    fs::write(server.folder(conversation).join("stays"), "").unwrap();
+    server
+        .ask("help", json!({ "conversation": conversation }))
+        .await;
+    let is_behind = |agent: &Value| agent["background"][0]["kind"] == "agent";
+    server.until(conversation, is_behind).await;
+    let path = format!("/v1/conversations/{}/background/h1", id(conversation));
+    let (_, gone) = server.delete(&path).await;
+    assert_eq!(gone["deleted"], true, "{gone}");
+    let is_gone = |agent: &Value| agent["background"] == json!([]);
+    let agent = server.until(conversation, is_gone).await;
+    // Only the helper was told to stop. Nothing is left of it, and the agent itself goes on.
+    assert_eq!(agent["status"], "idle", "{agent}");
+    let heard = server.heard(conversation);
+    let stops: Vec<_> = heard
+        .lines()
+        .filter(|line| line.contains("stop_task"))
+        .collect();
+    assert_eq!(stops.len(), 1, "{heard}");
+    assert!(stops[0].contains(r#""task_id":"h1""#), "{heard}");
+    let (status, _) = server.get(&path).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(starts(&server, conversation), 1);
+}
+
+#[tokio::test]
 async fn a_change_does_not_end_what_goes_on_in_the_background() {
     let server = Server::start();
     let first = server.ask("later", json!({})).await;
@@ -473,24 +674,34 @@ async fn a_change_does_not_end_what_goes_on_in_the_background() {
     server.until(conversation, is_behind).await;
 
     let path = format!("/v1/conversations/{}", id(conversation));
-    let with = |permissions: &str, model: &str| json!({ "metadata": { "permissions": permissions, "model": model } });
-    let (status, error) = server.post(&path, with("full-access", "big")).await;
+    let more = tempfile::tempdir().unwrap();
+    let with = |permissions: &str, folder: Option<&Path>| {
+        let mut metadata = json!({ "permissions": permissions, "model": "big" });
+        if let Some(folder) = folder {
+            metadata["folders"] = json!(folder);
+        }
+        json!({ "metadata": metadata })
+    };
+    // One folder more is fine, and so is full access: it hears of both while it runs.
+    let (status, now) = server
+        .post(&path, with("full-access", Some(more.path())))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{now}");
+    assert_eq!(starts(&server, conversation), 1);
+
+    // With one folder less, it would have to start again.
+    let (status, error) = server.post(&path, with("full-access", None)).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
     assert_eq!(error["error"]["code"], "background_in_progress");
     let message = error["error"]["message"].as_str().unwrap();
     assert!(message.contains("background: Waits."), "{message}");
     let (_, now) = server.get(&path).await;
-    assert_eq!(now["metadata"]["permissions"], Value::Null, "{now}");
-
-    // What doesn't need a new start is fine.
-    let (status, now) = server.post(&path, with("auto-accept-edits", "big")).await;
-    assert_eq!(status, StatusCode::OK, "{now}");
-    assert_eq!(starts(&server, conversation), 1);
+    assert_eq!(now["metadata"]["folders"], json!(more.path()), "{now}");
 
     fs::write(server.folder(conversation).join("done"), "").unwrap();
     let is_over = |agent: &Value| agent["background"] == json!([]) && agent["status"] == "idle";
     server.until(conversation, is_over).await;
-    let (status, now) = server.post(&path, with("full-access", "big")).await;
+    let (status, now) = server.post(&path, with("full-access", None)).await;
     assert_eq!(status, StatusCode::OK, "{now}");
     let more = json!({ "conversation": conversation });
     assert_eq!(said(&server.ask("say hi", more).await), "hi");
@@ -524,8 +735,13 @@ async fn failures_are_explained() {
     let message = response["error"]["message"].as_str().unwrap();
     assert!(message.ends_with("out of luck"), "{message}");
 
+    // Whoever only looks at the list hears of it too, until something new is asked for.
+    let (_, all) = server.get("/v1/conversations").await;
+    assert_eq!(all["data"][0]["agent"]["error"], response["error"]);
     let more = json!({ "conversation": response["conversation"] });
     assert_eq!(said(&server.ask("say hi", more).await), "hi");
+    let (_, all) = server.get("/v1/conversations").await;
+    assert!(all["data"][0]["agent"].get("error").is_none(), "{all}");
 }
 
 #[tokio::test]
@@ -583,7 +799,10 @@ async fn deleting_a_conversation_sends_its_agent_away() {
         events.until("response.output_item.added").await;
         let path = format!("/v1/conversations/{}", id(&response["conversation"]));
         assert_eq!(server.delete(&path).await.0, StatusCode::OK);
-        let heard = server.heard(&response["conversation"]);
+        // Its folder is in the Trash by now.
+        let left = format!("/v1/workspaces/{}", id(&response["conversation"]));
+        let left = server.get(&left).await.1["path"].take();
+        let heard = read(&Path::new(left.as_str().unwrap()).join("heard"));
         assert!(heard.ends_with("left\n"), "{input}: {heard}");
     }
 }
@@ -666,17 +885,96 @@ async fn an_agent_works_where_and_how_its_conversation_says() {
     let efforts: Vec<_> = efforts.match_indices("\"effortLevel\":\"low\"").collect();
     assert_eq!(efforts.len(), 2);
 
-    // For full access, it starts again, and goes on where it was.
+    // So can full access: it was started so that it takes that later.
     metadata["permissions"] = json!("full-access");
     server.post(&path, json!({ "metadata": metadata })).await;
-    server.ask("say hi", more).await;
-    let started: Vec<_> = heard()
-        .lines()
-        .filter(|line| line.starts_with("started:"))
-        .map(str::to_owned)
-        .collect();
-    assert_eq!(started.len(), 2);
-    assert!(started[1].contains("--permission-mode bypassPermissions"));
+    server.ask("say hi", more.clone()).await;
+    assert!(heard().contains("\"mode\":\"bypassPermissions\""));
+    assert_eq!(heard().matches("started:").count(), 1);
+    assert!(heard().contains("--allow-dangerously-skip-permissions"));
+
+    // In another folder, it starts again, and goes on where it was.
+    let other = tempfile::tempdir().unwrap();
     let session = changed["metadata"]["session"].as_str().unwrap();
-    assert!(started[1].contains(&format!("--resume={session}")));
+    fs::write(other.path().join(format!("session-{session}")), "").unwrap();
+    metadata["workspace"] = json!(other.path());
+    server.post(&path, json!({ "metadata": metadata })).await;
+    server.ask("say hi", more).await;
+    let started = read(&other.path().join("heard"));
+    assert!(
+        started.contains("--permission-mode bypassPermissions"),
+        "{started}"
+    );
+    assert!(
+        started.contains(&format!("--resume={session}")),
+        "{started}"
+    );
+}
+
+#[tokio::test]
+async fn full_access_counts_while_it_works_and_what_it_asked_still_waits() {
+    let server = Server::start();
+    let first = server.ask("run ls", json!({})).await;
+    let conversation = &first["conversation"];
+    let waiting = |agent: &Value| agent["status"] == "waiting";
+    server.until(conversation, waiting).await;
+
+    let path = format!("/v1/conversations/{}", id(conversation));
+    let all = json!({ "metadata": { "permissions": "full-access" } });
+    let (status, now) = server.post(&path, all).await;
+    assert_eq!(status, StatusCode::OK, "{now}");
+    for _ in 0..500 {
+        if server.heard(conversation).contains("bypassPermissions") {
+            break;
+        }
+        sleep(Duration::from_millis(10)).await;
+    }
+    assert!(server.heard(conversation).contains("bypassPermissions"));
+    // Only the user answers what it asked before.
+    let (_, now) = server.get(&path).await;
+    assert_eq!(now["agent"]["status"], "waiting", "{now}");
+    let more = json!({ "previous_response_id": first["id"] });
+    let second = server
+        .ask(answers(&[(&first["output"][1], true)]), more)
+        .await;
+    assert_eq!(said(&second), "Done.");
+
+    // From then on, it doesn't ask.
+    let more = json!({ "conversation": conversation });
+    let third = server.ask("run rm", more).await;
+    assert_eq!(kinds(&third["output"]), ["mcp_call", "message"], "{third}");
+    assert_eq!(third["output"][0]["output"], "ran rm");
+    assert_eq!(starts(&server, conversation), 1);
+}
+
+#[tokio::test]
+async fn an_agent_that_does_not_take_full_access_goes_on_as_it_was() {
+    let server = Server::start();
+    let folder = tempfile::tempdir().unwrap();
+    fs::write(folder.path().join("no-full-access"), "").unwrap();
+    let mut metadata = json!({
+        "agent": "claude-code",
+        "workspace": folder.path(),
+        "permissions": "auto-accept-edits",
+    });
+    let body = json!({ "metadata": metadata });
+    let (_, conversation) = server.post("/v1/conversations", body).await;
+    let more = json!({ "conversation": conversation["id"] });
+    server.ask("say hi", more.clone()).await;
+
+    let path = format!("/v1/conversations/{}", id(&conversation));
+    metadata["permissions"] = json!("full-access");
+    server.post(&path, json!({ "metadata": metadata })).await;
+    let mut now = Value::Null;
+    for _ in 0..500 {
+        now = server.get(&path).await.1["metadata"]["permissions"].take();
+        if now == "auto-accept-edits" {
+            break;
+        }
+        sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(now, "auto-accept-edits");
+    let asked = server.ask("run ls", more).await;
+    let asks = ["mcp_call", "mcp_approval_request"];
+    assert_eq!(kinds(&asked["output"]), asks, "{asked}");
 }

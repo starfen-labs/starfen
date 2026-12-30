@@ -88,8 +88,25 @@ impl Item {
         (!text.trim().is_empty()).then_some((role, text))
     }
 
+    /// Forget what a call gave back, which is most of what it weighs. What the user answered to a
+    /// question stays.
+    pub fn drop_output(&mut self) {
+        if self.kind() == "mcp_call" && self.0["action"]["type"] != "ask" {
+            self.0["output"] = Value::Null;
+        }
+    }
+
+    /// Say which request a call had to wait for.
+    pub fn set_approval(&mut self, request: &str) {
+        self.0["approval_request_id"] = json!(request);
+    }
+
     pub fn body(&self) -> &Value {
         &self.0
+    }
+
+    pub fn into_body(self) -> Value {
+        self.0
     }
 }
 
@@ -112,4 +129,24 @@ fn spell_out_message(item: &mut Map<String, Value>) -> Result<(), &'static str> 
     item.insert("status".into(), json!("completed"));
     item.insert("content".into(), content);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use scenarios::scenario;
+
+    #[test]
+    fn what_the_user_answered_is_never_left_out() {
+        let answer = &scenario()["chat.answer"];
+        let left = |action: &str| {
+            let call =
+                json!({ "type": "mcp_call", "action": { "type": action }, "output": answer });
+            let mut item = Item::stored(call);
+            item.drop_output();
+            item.into_body()["output"].take()
+        };
+        assert_eq!(left("run"), Value::Null);
+        assert_eq!(left("ask"), *answer);
+    }
 }

@@ -3,7 +3,7 @@
 
 use std::{
     collections::BTreeMap,
-    env,
+    env, fs,
     path::{Path, PathBuf},
     process::{Output, Stdio},
     time::Duration,
@@ -45,12 +45,13 @@ impl Lima {
     /// `program` is where `limactl` is. Without that, it's the one that came with Starfen, or else
     /// the one that the user installed.
     pub fn find(program: Option<PathBuf>, home: PathBuf) -> Option<Self> {
-        let own = env::current_exe().ok();
-        let own = own.and_then(|own| Some(own.parent()?.join("lima/bin")));
+        let own = env::current_exe().ok().and_then(|own| came_along(&own));
         let path = env::var_os("PATH").unwrap_or_default();
         let usual = ["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from);
-        let folders = own.into_iter().chain(env::split_paths(&path)).chain(usual);
-        let mut found = folders.map(|folder| folder.join("limactl"));
+        let folders = env::split_paths(&path).chain(usual);
+        let mut found = own
+            .into_iter()
+            .chain(folders.map(|folder| folder.join("limactl")));
         let program = program.or_else(|| found.find(|program| program.is_file()))?;
         Some(Self { program, home })
     }
@@ -140,12 +141,26 @@ impl Lima {
 
     /// The screen of one that's running.
     pub fn screen(&self, name: &str) -> PathBuf {
-        self.home.join(name).join(OUTSIDE)
+        self.folder(name).join(OUTSIDE)
     }
 
     /// The file with all that's on its disk.
     pub fn disk(&self, name: &str) -> PathBuf {
-        self.home.join(name).join("disk")
+        self.folder(name).join("disk")
+    }
+
+    /// Everything that belongs to one.
+    pub fn folder(&self, name: &str) -> PathBuf {
+        self.home.join(name)
+    }
+
+    /// The names of all that are there. It's quicker than `list`, which also knows how they are.
+    pub fn names(&self) -> Vec<String> {
+        let found = fs::read_dir(&self.home).into_iter().flatten().flatten();
+        let folders = found.filter(|entry| entry.path().is_dir());
+        folders
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .collect()
     }
 
     /// Run a program in it as root. `input` is what it can read. This returns all that it wrote.
@@ -225,6 +240,21 @@ impl Lima {
     }
 }
 
+/// The `limactl` that came with Starfen, seen from Starfen's own program once links are followed:
+/// beside it, in a package's `libexec`, or among the resources of the app that it is part of.
+fn came_along(own: &Path) -> Option<PathBuf> {
+    let own = own.canonicalize().ok()?;
+    let folder = own.parent()?;
+    let above = folder.parent().unwrap_or(folder);
+    let places = [
+        folder.join("lima"),
+        above.join("libexec/lima"),
+        above.join("Resources/lima"),
+    ];
+    let mut programs = places.into_iter().map(|lima| lima.join("bin/limactl"));
+    programs.find(|program| program.is_file())
+}
+
 /// Start a program, and give it all that it can read.
 fn begin(mut command: Command, input: &str) -> Result<Child> {
     let mut running = command.spawn().context("can't run Lima")?;
@@ -268,4 +298,57 @@ fn problem(log: &str) -> String {
     let last = lines.find(|line| line["level"] == "fatal" || line["level"] == "error");
     let words = last.and_then(|line| Some(line["msg"].as_str()?.to_owned()));
     words.unwrap_or_else(|| "Lima stopped without a reason".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::symlink;
+
+    use super::*;
+
+    /// A folder that has an empty file at each of these places.
+    fn folder(places: &[&str]) -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        for place in places {
+            fs::create_dir_all(root.join(place).parent().unwrap()).unwrap();
+            fs::write(root.join(place), "").unwrap();
+        }
+        (dir, root)
+    }
+
+    #[test]
+    fn the_lima_of_a_package_is_found_through_a_link_to_starfen() {
+        let lima = "package/libexec/lima/bin/limactl";
+        let (_dir, root) = folder(&["package/bin/starfen", lima]);
+        symlink(root.join("package/bin/starfen"), root.join("starfen")).unwrap();
+        assert_eq!(came_along(&root.join("starfen")), Some(root.join(lima)));
+    }
+
+    /// In an app, the program is among the helpers, and Lima finds its files by the link to it.
+    #[test]
+    fn the_lima_of_an_app_is_the_link_among_its_resources() {
+        let link = "Contents/Resources/lima/bin/limactl";
+        let (_dir, root) = folder(&["Contents/Helpers/starfen", "Contents/Helpers/limactl"]);
+        fs::create_dir_all(root.join(link).parent().unwrap()).unwrap();
+        symlink("../../../Helpers/limactl", root.join(link)).unwrap();
+        let own = root.join("Contents/Helpers/starfen");
+        assert_eq!(came_along(&own), Some(root.join(link)));
+    }
+
+    #[test]
+    fn the_lima_beside_starfen_comes_first() {
+        let beside = "bin/lima/bin/limactl";
+        let (_dir, root) = folder(&["bin/starfen", beside, "libexec/lima/bin/limactl"]);
+        assert_eq!(
+            came_along(&root.join("bin/starfen")),
+            Some(root.join(beside))
+        );
+    }
+
+    #[test]
+    fn a_build_from_the_sources_brings_none() {
+        let (_dir, root) = folder(&["target/release/starfen"]);
+        assert_eq!(came_along(&root.join("target/release/starfen")), None);
+    }
 }

@@ -11,7 +11,7 @@ use tokio::time;
 
 use super::{
     openai::{OpenAi, calls, says},
-    personal::{agree, ready, say},
+    personal::{agree, answer, ready, say},
     server::{Server, filled, folder, id, request},
 };
 
@@ -19,17 +19,46 @@ use super::{
 async fn lead(server: &Server) -> Arc<TempDir> {
     let code = folder();
     fs::create_dir(code.path().join(&scenario()["folders.site"])).unwrap();
-    let led =
-        json!({ "led": true, "about": &scenario()["work.about"], "model": "big", "effort": "low" });
+    let led = json!({ "led": true, "model": "big", "effort": "low" });
     let patch = json!({ "agents": { "claude-code": led }, "folders": [code.path()] });
     let (status, machine) = server.post("/v1/machine", patch).await;
     assert_eq!(status, StatusCode::OK, "{machine}");
     code
 }
 
+/// Keep every agent to the user, who then gives all work themselves.
+async fn keep_all(server: &Server) {
+    let (_, machine) = server.get("/v1/machine").await;
+    let agents = machine["agents"].as_object().unwrap().keys();
+    let kept: Value = agents
+        .map(|id| (id.clone(), json!({ "led": false })))
+        .collect();
+    let (status, machine) = server.post("/v1/machine", json!({ "agents": kept })).await;
+    assert_eq!(status, StatusCode::OK, "{machine}");
+}
+
 fn give(task: &str) -> Value {
-    let work = json!({ "agent": "claude-code", "title": &scenario()["work.title"], "task": task, "folder": &scenario()["folders.site"] });
+    give_in(json!(&scenario()["folders.site"]), task)
+}
+
+/// `folder` can also be null, which is the same as none.
+fn give_in(folder: Value, task: &str) -> Value {
+    let work = json!({ "agent": "claude-code", "title": &scenario()["work.title"], "task": task, "folder": folder });
     calls("agents", "give", work)
+}
+
+/// What the last response asks the user, and what for.
+fn asked(response: &Value) -> &Value {
+    let last = response["output"].as_array().unwrap().last().unwrap();
+    assert_eq!(last["type"], "mcp_approval_request", "{response:#}");
+    last
+}
+
+/// The conversation that work began in, which was the first call in this response.
+async fn begun(server: &Server, response: &Value) -> Value {
+    let call = &response["output"][0];
+    assert_eq!(call["status"], "completed", "{response:#}");
+    conversation(server, &call["action"]["conversation"]).await
 }
 
 /// The conversation where the Personal Agent always is.
@@ -70,9 +99,10 @@ async fn the_user_decides_what_this_computer_has() {
     assert_eq!(claude["name"], "Claude Code");
     assert_eq!(claude["installed"], true);
     assert_eq!(claude["modes"][0]["id"], "approval-required");
+    // It takes work from the Personal Agent until the user says otherwise.
     assert_eq!(
         (&claude["on"], &claude["led"]),
-        (&json!(true), &json!(false))
+        (&json!(true), &json!(true))
     );
     assert!(machine["agents"]["personal"].is_null(), "{machine}");
     assert!(machine["others"].is_array());
@@ -153,6 +183,7 @@ async fn everything_new_begins_with_the_model_that_the_user_chose() {
 #[tokio::test]
 async fn it_gives_work_and_hears_what_comes_of_it() {
     let (openai, server) = ready().await;
+    keep_all(&server).await;
     openai.answers([vec![says(&scenario()["chat.nobody"])]]);
     say(&server, &scenario()["chat.delegate"]).await;
     let asked = openai.asked().pop().unwrap();
@@ -164,7 +195,7 @@ async fn it_gives_work_and_hears_what_comes_of_it() {
     openai.answers([vec![give("listen")], vec![says(&scenario()["chat.on_it"])]]);
     let response = say(&server, &scenario()["chat.again"]).await;
     let asked = openai.asked().pop().unwrap();
-    assert!(news(&asked).contains(filled("`claude-code`: Claude Code. {work.about}")));
+    assert!(news(&asked).contains("`claude-code`: Claude Code."));
     let ask = &response["output"].as_array().unwrap().last().unwrap()["action"];
     assert_eq!(ask["about"], filled("Claude Code: {work.title}\n\nlisten"));
     let reason = ask["reason"].as_str().unwrap();
@@ -281,6 +312,147 @@ async fn it_hears_when_only_the_user_can_help() {
 }
 
 #[tokio::test]
+async fn the_user_decides_about_any_other_folder() {
+    let (openai, server) = ready().await;
+    let _code = lead(&server).await;
+    let (other, hidden) = (folder(), folder());
+    fs::create_dir(hidden.path().join(&scenario()["folders.photos"])).unwrap();
+    let at = |folder: &TempDir| json!(folder.path().canonicalize().unwrap());
+    let blocked = hidden.path().join(&scenario()["folders.photos"]);
+    server
+        .post("/v1/machine", json!({ "blocked": [blocked] }))
+        .await;
+    openai.answers([
+        vec![give("say hi")],
+        vec![says(&scenario()["chat.on_it"])],
+        vec![give("say hi")],
+        vec![give_in(at(&hidden), "say hi")],
+        vec![give_in(at(&other), "say hi")],
+    ]);
+    // It doesn't have to ask any longer. But that was never about this folder.
+    let response = say(&server, &scenario()["chat.look_at"]).await;
+    agree(&server, &response, true).await;
+    let response = say(&server, &scenario()["chat.again"]).await;
+    let calls = response["output"].as_array().unwrap();
+    assert_eq!(calls[0]["status"], "completed", "{response:#}");
+    let error = calls[1]["error"].to_string();
+    assert!(error.contains("is blocked"), "{error}");
+    let ask = asked(&response);
+    assert_eq!(ask["action"]["workspace"], at(&other));
+    let name = other.path().file_name().unwrap().to_str().unwrap();
+    assert!(ask["always"].as_str().unwrap().contains(name), "{ask}");
+    let reason = ask["action"]["reason"].as_str().unwrap();
+    assert!(reason.contains("You didn't open that folder"), "{reason}");
+
+    // A yes is only for this once, and "always" only for this folder.
+    openai.answers([
+        vec![says(&scenario()["chat.on_it"])],
+        vec![give_in(at(&other), "say hi")],
+        vec![says(&scenario()["chat.on_it"])],
+        vec![give_in(at(&other), "say hi")],
+        vec![says(&scenario()["chat.on_it"])],
+    ]);
+    let response = agree(&server, &response, false).await;
+    let work = begun(&server, &response).await;
+    assert_eq!(work["metadata"]["workspace"], at(&other));
+    let machine = server.get("/v1/machine").await.1;
+    assert_eq!(machine["folders"].as_array().unwrap().len(), 1);
+    let response = say(&server, &scenario()["chat.again"]).await;
+    let response = agree(&server, &response, true).await;
+    begun(&server, &response).await;
+    let machine = server.get("/v1/machine").await.1;
+    assert_eq!(machine["folders"][1], at(&other));
+    let response = say(&server, &scenario()["chat.again"]).await;
+    begun(&server, &response).await;
+}
+
+#[tokio::test]
+async fn the_user_can_say_yes_to_another_folder() {
+    let (openai, server) = ready().await;
+    let _code = lead(&server).await;
+    let other = folder();
+    let there = other.path().canonicalize().unwrap();
+    for (wanted, is_there) in [(json!(there), true), (Value::Null, false)] {
+        openai.answers([vec![give("say hi")], vec![says(&scenario()["chat.on_it"])]]);
+        let response = say(&server, &scenario()["chat.look_at"]).await;
+        let ask = asked(&response);
+        assert!(ask["action"]["workspace"].is_string(), "{ask}");
+        let change = json!({ "folder": wanted }).to_string();
+        let yes = json!({ "approve": true, "arguments": change });
+        let (status, response) = answer(&server, &response, yes).await;
+        assert_eq!(status, StatusCode::OK, "{response:#}");
+        let work = begun(&server, &response).await;
+        assert_eq!(work["metadata"]["workspace"] == json!(there), is_there);
+        assert_eq!(server.folder(&work).exists(), !is_there);
+        let output = response["output"][0]["output"].as_str().unwrap();
+        assert!(output.contains(&change), "{output}");
+
+        // Whoever looks at that later sees it too.
+        let home = home(&server).await;
+        let items = format!("/v1/conversations/{}/items", id(&home));
+        let items = server.get(&items).await.1["data"].take();
+        let mut items = items.as_array().unwrap().iter();
+        let decided = items.find(|item| item["type"] == "mcp_approval_response");
+        assert_eq!(decided.unwrap()["arguments"], change);
+    }
+
+    // It has to work as well, and to be an answer at all.
+    openai.answers([vec![give("say hi")], vec![says(&scenario()["chat.on_it"])]]);
+    let response = say(&server, &scenario()["chat.look_at"]).await;
+    let yes = json!({ "approve": true, "arguments": "elsewhere" });
+    let (status, _) = answer(&server, &response, yes).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let change = json!({ "folder": "/not/here" }).to_string();
+    let yes = json!({ "approve": true, "arguments": change });
+    let (_, response) = answer(&server, &response, yes).await;
+    let error = response["output"][0]["error"].to_string();
+    assert!(error.contains("There is no folder"), "{response:#}");
+
+    // Working Agents ask for just what they would do.
+    let response = server.ask("run ls", json!({})).await;
+    let yes = json!({ "approve": true, "arguments": "{}" });
+    let (status, _) = answer(&server, &response, yes).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn it_knows_where_work_can_go_on() {
+    let (openai, server) = ready().await;
+    let code = lead(&server).await;
+    openai.answers([
+        vec![give_in(Value::Null, "say hi")],
+        vec![says(&scenario()["chat.on_it"])],
+    ]);
+    let response = say(&server, &scenario()["chat.look_at"]).await;
+    let first = begun(&server, &agree(&server, &response, true).await).await;
+
+    // Work can go on in the folder of other work, also in one that Starfen made. The user worked in
+    // this one, so its name is enough, but that's no yes.
+    let other = folder();
+    let there = other.path().canonicalize().unwrap();
+    let mine = json!({ "agent": "claude-code", "workspace": there });
+    server
+        .post("/v1/conversations", json!({ "metadata": mine }))
+        .await;
+    let name = json!(there.file_name().unwrap().to_str());
+    openai.answers([
+        vec![give_in(first["id"].clone(), "say hi")],
+        vec![calls("agents", "places", json!({}))],
+        vec![give_in(name, "say hi")],
+    ]);
+    let response = say(&server, &scenario()["chat.again"]).await;
+    let second = begun(&server, &response).await;
+    let folder = server.folder(&first);
+    assert_eq!(second["metadata"]["workspace"], json!(folder));
+    let places = response["output"][1]["output"].as_str().unwrap();
+    let (open, closed) = places.split_once("lately").unwrap();
+    assert!(open.contains(code.path().to_str().unwrap()), "{places}");
+    assert!(closed.contains(there.to_str().unwrap()), "{places}");
+    assert!(!closed.contains("workspaces"), "{places}");
+    assert_eq!(asked(&response)["action"]["workspace"], json!(there));
+}
+
+#[tokio::test]
 async fn it_goes_only_as_far_as_the_user_allows() {
     let (openai, server) = ready().await;
     let code = lead(&server).await;
@@ -294,7 +466,7 @@ async fn it_goes_only_as_far_as_the_user_allows() {
     };
     openai.answers([
         to("personal", &scenario()["folders.site"], "say hi"),
-        to("claude-code", "/etc", "say hi"),
+        to("claude-code", "/not/here", "say hi"),
         to("claude-code", "workspaces", "say hi"),
         to("claude-code", &scenario()["folders.site"], "/clear"),
         vec![calls("agents", "look", json!({ "work": "conv_made_up" }))],

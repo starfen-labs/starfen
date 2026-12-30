@@ -17,21 +17,23 @@ use tokio::{
         mpsc::{UnboundedReceiver, UnboundedSender},
         oneshot, watch,
     },
+    task::JoinHandle,
     time::timeout,
 };
-use tracing::error;
+use tracing::{error, warn};
 
 use super::{
     agent::{
-        About, Agent, Answer, Ask, Command, Info, Quota, Reply, Setup, Step, Task, TaskStatus,
-        Wants,
+        About, Agent, Answer, Ask, Command, Function, Info, Quota, Reply, Setup, Step, Task,
+        TaskKind, TaskStatus, Told, Wants,
     },
     live::{Live, Responses},
+    request::written,
     request::{Input, Request},
-    writer::Writer,
+    writer::{Writer, request},
 };
 use crate::{
-    objects::{Invalid, Metadata, Response, Status, Usage, new_id},
+    objects::{Decision, Invalid, Metadata, Response, Status, Usage, new_id, now},
     store::Store,
 };
 
@@ -41,6 +43,12 @@ const REST: Duration = Duration::from_secs(30 * 60);
 
 /// How long a client may have to wait for what an agent has to find out first.
 const PATIENCE: Duration = Duration::from_secs(20);
+
+/// How long whoever sends an agent away waits for that. A program is killed before.
+const LEAVING: Duration = Duration::from_secs(15);
+
+/// How many things that ended with an error are kept.
+const MOST_BROKEN: usize = 5;
 
 pub struct Session {
     pub conversation: String,
@@ -63,6 +71,12 @@ struct State {
     quota: Quota,
     /// What it does in the background.
     background: Vec<Task>,
+    /// What ended there with an error, and what that wrote. The user hasn't taken it away yet.
+    broken: Vec<(Task, Option<String>)>,
+    /// The helpers that were done last, and what each did, for who still looks at one.
+    over: Vec<(Task, Told)>,
+    /// The helpers that just left the list. Their agent may still tell how they ended.
+    just_left: Vec<Task>,
     /// The response that's being made.
     writer: Option<Writer>,
     /// What the user said since then, and the agent hasn't heard yet. Each has a response of its
@@ -81,10 +95,12 @@ struct State {
     left: Vec<Value>,
     /// The ID of the newest response.
     latest: Option<String>,
+    /// What went wrong with it, if it failed.
+    failure: Option<String>,
     /// The same for the newest one that a client asked for.
     latest_asked: Option<String>,
-    /// Whether the client can let the user choose between answers.
-    can_choose: bool,
+    /// What the client that asked last does itself, such as letting the user choose.
+    functions: Vec<Function>,
 }
 
 struct Run {
@@ -96,6 +112,8 @@ struct Run {
 
 struct Waiting {
     asks: Vec<Ask>,
+    /// The response that asks. Holding it keeps it, for clients that come much later.
+    _asking: Option<Arc<Live>>,
     /// The calls that weren't done when it asked. The next response goes on with them.
     calls: Vec<Value>,
     /// What else it did since then. This belongs in the next response too.
@@ -115,18 +133,47 @@ pub struct Standing {
     pub response: Option<String>,
 }
 
-/// What clients can see of a session.
+/// What the agent of a conversation is doing.
+#[derive(PartialEq, Hash, Serialize)]
+pub struct Doing {
+    name: &'static str,
+    pub status: &'static str,
+    /// The newest response.
+    response: Option<String>,
+    /// What went wrong with it, if it failed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<Failure>,
+    background: Vec<Task>,
+}
+
+/// An error as a response has it.
+#[derive(PartialEq, Hash, Serialize)]
+struct Failure {
+    code: &'static str,
+    message: String,
+}
+
+impl Doing {
+    /// Nobody needed it since Starfen began.
+    pub fn nothing(agent: &About) -> Self {
+        Self {
+            name: agent.id,
+            status: "asleep",
+            response: None,
+            error: None,
+            background: Vec::new(),
+        }
+    }
+}
+
+/// All that clients can see of a session.
 #[derive(Serialize)]
 struct View<'a> {
-    name: &'a str,
-    status: &'a str,
-    /// The newest response.
-    response: &'a Option<String>,
-    background: &'a [Task],
     #[serde(flatten)]
-    info: Option<&'a Info>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    quota: Option<&'a Quota>,
+    doing: Doing,
+    #[serde(flatten)]
+    info: &'a Info,
+    quota: &'a Quota,
 }
 
 impl Session {
@@ -153,25 +200,17 @@ impl Session {
         instructions.any(|one| Path::new(&one.path) == file)
     }
 
-    /// `with_info` adds everything the agent told about itself.
-    pub fn view(&self, with_info: bool) -> Value {
+    pub fn doing(&self) -> Doing {
+        self.lock().doing(self.agent.about())
+    }
+
+    /// What the agent is doing, and everything that it told about itself.
+    pub fn view(&self) -> Value {
         let state = self.lock();
-        let status = if state.writer.is_some() || state.is_stopping {
-            "working"
-        } else if state.waiting.is_some() {
-            "waiting"
-        } else if state.commands().is_some() {
-            "idle"
-        } else {
-            "asleep"
-        };
         json!(View {
-            name: self.agent.about().id,
-            status,
-            response: &state.latest,
-            background: &state.background,
-            info: with_info.then_some(&state.info),
-            quota: with_info.then_some(&state.quota),
+            doing: state.doing(self.agent.about()),
+            info: &state.info,
+            quota: &state.quota,
         })
     }
 
@@ -205,6 +244,11 @@ impl Session {
     /// Have the agent running, so that it's ready for a message.
     pub fn wake(self: &Arc<Self>, setup: Setup) -> Result<()> {
         self.run(&mut self.lock(), setup)
+    }
+
+    /// Tell the agent what the user calls the conversation now. One that's asleep doesn't hear it.
+    pub fn rename(&self, title: &str) {
+        self.lock().tell(Command::SetTitle(title.into()));
     }
 
     /// Ask the agent how much of the user's plan is used up, and keep the answer for the view.
@@ -292,12 +336,50 @@ impl Session {
     /// Stop one thing that the agent does, in the background or not. `false` if it doesn't do that,
     /// or if it can only stop everything.
     pub fn stop_task(&self, id: &str) -> bool {
-        let state = self.lock();
+        let mut state = self.lock();
+        let before = state.broken.len();
+        state.broken.retain(|(task, _)| task.id != id);
+        if state.broken.len() < before {
+            drop(state);
+            self.changed.send_replace(());
+            return true;
+        }
         let is_there = state.is_in_background(id) || state.can_let_go(id);
         if is_there {
             state.tell(Command::StopTask(id.into()));
         }
         is_there
+    }
+
+    /// Something in the background, and what it wrote or did so far, if the agent can tell. This
+    /// doesn't wake the agent.
+    pub async fn task(&self, id: &str) -> Option<(Task, Told)> {
+        let (reply, answer) = oneshot::channel();
+        let (task, is_listed) = {
+            let state = self.lock();
+            if let Some(broken) = state.broken(id) {
+                return Some(broken);
+            }
+            let listed = state.background.iter().find(|task| task.id == id);
+            let left = state.just_left.iter().find(|task| task.id == id);
+            let Some(task) = listed.or(left).cloned() else {
+                return state.over(id);
+            };
+            state.tell(Command::AskOutput {
+                task: id.into(),
+                reply,
+            });
+            (task, listed.is_some())
+        };
+        match timeout(PATIENCE, answer).await.ok().and_then(Result::ok) {
+            Some(told) => Some((task, told)),
+            None if is_listed => Some((task, Told::default())),
+            // It left the list, and its agent follows it no longer: that has told how it ended.
+            None => {
+                let state = self.lock();
+                state.broken(id).or_else(|| state.over(id))
+            }
+        }
     }
 
     /// Let a call go on in the background, so that the agent doesn't wait for it any longer. `false`
@@ -313,6 +395,17 @@ impl Session {
 
     pub fn is_idle(&self) -> bool {
         self.lock().is_idle()
+    }
+
+    /// Whether it has nothing to do, also not in the background.
+    pub fn is_resting(&self) -> bool {
+        let state = self.lock();
+        state.is_idle() && state.behind().next().is_none()
+    }
+
+    /// Whether its agent doesn't run.
+    pub fn is_asleep(&self) -> bool {
+        self.lock().run.is_none()
     }
 
     /// Some things have to wait until the agent has nothing to do.
@@ -377,6 +470,14 @@ impl Session {
         if state.is_stopping || is_working && !makes_room && !hears {
             return Err(self.is_busy().into());
         }
+        if state.waiting.is_some()
+            && !hears
+            && matches!(&input, Input::Message(message) if message.is_command())
+        {
+            let message = format!("{name} is waiting for an answer. Give that first, or stop it.");
+            let error = Invalid::new("conversation", message);
+            return Err(error.with_code("conversation_locked").into());
+        }
         // What it does by itself in between is nothing a client has to know about.
         let known = [&state.latest, &state.latest_asked, &state.current()];
         if request.previous.is_some() && !known.contains(&&request.previous) {
@@ -392,7 +493,10 @@ impl Session {
             }
         };
         self.run(state, setup)?;
-        state.can_choose = request.can_choose;
+        state.functions.clone_from(&request.functions);
+        if self.agent.takes_functions() {
+            state.tell(Command::Offer(request.functions.clone()));
+        }
         let (writer, live) = self.open(state, Some(request));
         if is_working && !makes_room {
             state.next.push_back(Some(writer));
@@ -438,14 +542,29 @@ impl Session {
         }
     }
 
+    /// Stop it if it waits for an answer, and leave it alone otherwise.
+    pub async fn stop_asking(&self) {
+        let response = {
+            let state = self.lock();
+            state.waiting.as_ref().and(state.latest.clone())
+        };
+        if let Some(response) = response {
+            self.stop(&response);
+            self.stopped().await;
+        }
+    }
+
     pub async fn stopped(&self) {
         self.until(|state| !state.is_stopping).await;
     }
 
-    /// Send the agent away, and wait until it's gone.
+    /// Send the agent away, and wait until it's gone, but not forever: Starfen has to end too.
     pub async fn close(&self) {
         self.lock().send_away();
-        self.until(|state| state.run.is_none()).await;
+        let gone = self.until(|state| state.run.is_none());
+        if timeout(LEAVING, gone).await.is_err() {
+            warn!("{} doesn't leave", self.agent.about().name);
+        }
     }
 
     async fn until(&self, is_so: impl Fn(&State) -> bool) {
@@ -496,8 +615,23 @@ impl Session {
             setup,
             commands: Some(running.commands),
         });
-        tokio::spawn(self.clone().listen(state.runs, running.steps));
+        let listening = tokio::spawn(self.clone().listen(state.runs, running.steps));
+        tokio::spawn(self.clone().stand_by(state.runs, listening));
         Ok(())
+    }
+
+    /// A mistake in what listens to a run is Starfen's own. Without this, whoever waits for the
+    /// agent would never hear that it won't answer.
+    async fn stand_by(self: Arc<Self>, number: u64, listening: JoinHandle<()>) {
+        if listening.await.is_ok() {
+            return;
+        }
+        let mut state = self.lock();
+        if state.run.as_ref().is_some_and(|run| run.number == number) {
+            self.gone(&mut state);
+        }
+        drop(state);
+        self.changed.send_replace(());
     }
 
     /// Listen to one run of the agent until it's gone, or another took its place.
@@ -550,7 +684,43 @@ impl Session {
             }
             Step::Info(info) => state.info = info,
             Step::Limits(limits) => state.quota.update(limits),
-            Step::Background(tasks) => state.background = tasks,
+            Step::Background(mut tasks) => {
+                // Not every agent tells since when.
+                let runs = |task: &&mut Task| task.status == TaskStatus::InProgress;
+                for task in tasks.iter_mut().filter(runs) {
+                    let mut before = state.background.iter();
+                    let since = before
+                        .find(|one| one.id == task.id)
+                        .and_then(|one| one.started_at);
+                    task.started_at = task.started_at.or(since).or_else(|| Some(now()));
+                }
+                // A helper can leave the list a moment before its agent tells how it ended.
+                let is_helper = |one: &&Task| one.kind == Some(TaskKind::Agent);
+                let before = state.background.iter().filter(is_helper);
+                let left = before.filter(|one| tasks.iter().all(|task| task.id != one.id));
+                state.just_left = left.cloned().collect();
+                state.background = tasks;
+            }
+            Step::Ended { mut task, told } => {
+                state.background.retain(|one| one.id != task.id);
+                state.just_left.retain(|one| one.id != task.id);
+                state.over.retain(|(one, _)| one.id != task.id);
+                task.status = TaskStatus::Completed;
+                state.over.push((task, told));
+                if state.over.len() > MOST_BROKEN {
+                    state.over.remove(0);
+                }
+            }
+            Step::Broke { mut task, output } => {
+                state.background.retain(|one| one.id != task.id);
+                state.just_left.retain(|one| one.id != task.id);
+                state.broken.retain(|(one, _)| one.id != task.id);
+                task.status = TaskStatus::Failed;
+                state.broken.push((task, output));
+                if state.broken.len() > MOST_BROKEN {
+                    state.broken.remove(0);
+                }
+            }
             Step::Stopped => state.is_stopping = false,
             Step::Withdrawn => {
                 if let Some(waiting) = state.waiting.take() {
@@ -566,33 +736,22 @@ impl Session {
                 }
             }
             Step::Ask(mut asks) => {
-                if !state.can_choose {
-                    let questions = asks.extract_if(.., |ask| ask.wants == Wants::Choice);
-                    for Ask { id: ask, .. } in questions {
-                        let answer = Answer::Unseen;
-                        state.tell(Command::Answer { ask, answer });
-                    }
+                // Nobody waits for what the client can't show or do.
+                let offers = |name: &str| state.functions.iter().any(|one| one.name == name);
+                let unseen = asks.extract_if(.., |ask| match ask.wants {
+                    Wants::Choice => !offers(Request::ASK_USER),
+                    Wants::Output => !offers(&ask.tool),
+                    Wants::Permission { .. } => false,
+                });
+                for Ask { id: ask, .. } in unseen.collect::<Vec<_>>() {
+                    let answer = Answer::Unseen;
+                    state.tell(Command::Answer { ask, answer });
                 }
-                if asks.is_empty() {
-                    return;
-                }
-                if state.writer.is_none() {
-                    self.begin(state);
-                }
-                // It didn't hear yet what the user said since then. But what they look at now is
-                // the newest response, so that one has to ask.
-                for place in 0..state.next.len() {
-                    if let Some(next) = state.next[place].take() {
-                        state.steer(next);
-                    }
-                }
-                if let Some(mut writer) = state.writer.take() {
-                    let calls = writer.end_with_asks(&asks);
-                    writer.publish();
-                    let later = Vec::new();
-                    state.waiting = Some(Waiting { asks, calls, later });
+                if !asks.is_empty() {
+                    self.wait(state, asks);
                 }
             }
+            Step::AskAgain(asks) => self.wait(state, asks),
             Step::Heard(usage) => {
                 state.count(&usage);
                 if let Some(Some(next)) = state.next.pop_front() {
@@ -625,15 +784,40 @@ impl Session {
     }
 
     fn gone(&self, state: &mut State) {
+        state.run = None;
         loop {
             state.fail(format!("{} is gone.", self.agent.about().name));
             if state.writer.is_none() {
                 break;
             }
         }
-        state.run = None;
         state.waiting = None;
         state.background.clear();
+        state.just_left.clear();
+    }
+
+    /// The agent can't go on before the user answered these.
+    fn wait(&self, state: &mut State, asks: Vec<Ask>) {
+        if state.writer.is_none() {
+            self.begin(state);
+        }
+        // It didn't hear yet what the user said since then. But what they look at now is the
+        // newest response, so that one has to ask.
+        for place in 0..state.next.len() {
+            if let Some(next) = state.next[place].take() {
+                state.steer(next);
+            }
+        }
+        if let Some(mut writer) = state.writer.take() {
+            let calls = writer.end_with_asks(&asks);
+            writer.publish();
+            state.waiting = Some(Waiting {
+                asks,
+                _asking: self.responses.get(&writer.response.id),
+                calls,
+                later: Vec::new(),
+            });
+        }
     }
 
     /// Begin a response to something that the agent does by itself.
@@ -654,14 +838,37 @@ impl Session {
             state.latest_asked = Some(id.clone());
         }
         response.previous = state.latest.replace(id);
+        state.failure = None;
         let mut writer = Writer::new(response, live.clone());
         writer.publish();
         self.responses.add(live.clone());
         (writer, live)
     }
 
+    /// Keep what the user decided. The agent only remembers what came of the calls.
+    fn remember(&self, waiting: &Waiting, answers: &[Command]) {
+        let decided = answers.iter().filter_map(|answer| {
+            let Command::Answer { ask, answer } = answer else {
+                return None;
+            };
+            let ask = waiting.asks.iter().find(|asked| asked.id == *ask)?;
+            let call = waiting.calls.iter().find(|call| call["id"] == ask.call)?;
+            let request = request(ask, self.agent.about().id);
+            Some(Decision::new(request, call, written(answer, &ask.wants)?))
+        });
+        for decision in decided {
+            if let Err(error) = self.store.add_decision(&self.conversation, &decision) {
+                error!(
+                    "can't keep what was decided about {}: {error:#}",
+                    decision.call
+                );
+            }
+        }
+    }
+
     /// The agent got its answers. Take up what had to wait for them.
     fn go_on(&self, state: &mut State, waiting: Waiting, answers: &[Command]) {
+        self.remember(&waiting, answers);
         // The ID of the request for each call, and what came back.
         let mut asks = HashMap::new();
         for answer in answers {
@@ -673,11 +880,11 @@ impl Session {
         if let Some(writer) = &mut state.writer {
             for mut call in waiting.calls {
                 match asks.get(call["id"].as_str().unwrap_or_default()) {
-                    Some((_, Answer::No(_) | Answer::Unseen)) => continue,
-                    Some((ask, Answer::Yes | Answer::Always)) => {
+                    Some((_, Answer::No(_) | Answer::Undecided(_) | Answer::Unseen)) => continue,
+                    Some((ask, Answer::Yes | Answer::Always | Answer::Changed { .. })) => {
                         call["approval_request_id"] = json!(ask);
                     }
-                    Some((_, Answer::Chose(_))) | None => {}
+                    Some((_, Answer::Chose(_) | Answer::Output(_))) | None => {}
                 }
                 writer.continue_call(call);
             }
@@ -717,6 +924,31 @@ impl Session {
 }
 
 impl State {
+    fn doing(&self, agent: &About) -> Doing {
+        let status = if self.writer.is_some() || self.is_stopping {
+            "working"
+        } else if self.waiting.is_some() {
+            "waiting"
+        } else if self.commands().is_some() {
+            "idle"
+        } else {
+            "asleep"
+        };
+        Doing {
+            name: agent.id,
+            status,
+            response: self.latest.clone(),
+            error: self.failure.clone().map(|message| Failure {
+                code: "server_error",
+                message,
+            }),
+            background: {
+                let broken = self.broken.iter().map(|(task, _)| task);
+                self.background.iter().chain(broken).cloned().collect()
+            },
+        }
+    }
+
     /// Whether the agent runs, and can't change to this without starting again.
     fn needs_restart(&self, setup: &Setup) -> bool {
         let mut runs = self.run.iter().filter(|run| run.commands.is_some());
@@ -731,6 +963,21 @@ impl State {
 
     fn is_in_background(&self, id: &str) -> bool {
         self.background.iter().any(|task| task.id == id)
+    }
+
+    /// Something that ended with an error, and the end of what it wrote.
+    fn broken(&self, id: &str) -> Option<(Task, Told)> {
+        let (task, output) = self.broken.iter().find(|(task, _)| task.id == id)?;
+        let told = Told {
+            output: output.clone(),
+            ..Told::default()
+        };
+        Some((task.clone(), told))
+    }
+
+    /// A helper that's done, and what it did.
+    fn over(&self, id: &str) -> Option<(Task, Told)> {
+        self.over.iter().find(|(task, _)| task.id == id).cloned()
     }
 
     /// Whether this is a call that isn't done, and that the user can stop or let go by itself.
@@ -769,6 +1016,9 @@ impl State {
             return self.end(Status::Cancelled);
         }
         if let Some(writer) = &mut self.writer {
+            // What the user said meanwhile has a response already, and nothing went wrong with that yet.
+            let is_newest = self.latest.as_deref() == Some(&*writer.response.id);
+            self.failure = is_newest.then(|| error.clone());
             writer.response.error = Some(error);
         }
         self.end(Status::Failed);
@@ -839,12 +1089,20 @@ impl Waiting {
         let replies = match input {
             Input::Answers(replies) => replies,
             Input::Message(message) => {
-                let no = |(n, ask): (usize, &Ask)| Command::Answer {
-                    ask: ask.id.clone(),
-                    answer: Answer::No((n + 1 == self.asks.len()).then(|| message.text.clone())),
+                let has_words = !message.text.trim().is_empty();
+                let instead = |(n, ask): (usize, &Ask)| {
+                    let is_last = n + 1 == self.asks.len();
+                    let words = (is_last && has_words).then(|| message.text.clone());
+                    Command::Answer {
+                        ask: ask.id.clone(),
+                        answer: match ask.wants {
+                            Wants::Permission { .. } => Answer::Undecided(words),
+                            Wants::Choice | Wants::Output => Answer::No(words),
+                        },
+                    }
                 };
-                let mut commands: Vec<_> = self.asks.iter().enumerate().map(no).collect();
-                // There's no room for a picture in a "no".
+                let mut commands: Vec<_> = self.asks.iter().enumerate().map(instead).collect();
+                // There's no room for a picture in an answer.
                 if !message.attachments.is_empty() {
                     commands.push(Command::Say(message));
                 }
@@ -868,5 +1126,155 @@ impl Waiting {
                 Err(Invalid::new("input", message))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        path::PathBuf,
+        sync::atomic::{AtomicBool, Ordering},
+    };
+
+    use futures_util::future::BoxFuture;
+    use tokio::time::{Instant, sleep};
+
+    use super::{
+        super::agent::{Action, Model, Past, Permissions, Running},
+        *,
+    };
+    use crate::objects::Item;
+
+    /// An agent that never leaves by itself, and that can make Starfen fail while it listens.
+    #[derive(Default)]
+    struct Stubborn {
+        report: Mutex<Option<UnboundedSender<Step>>>,
+        breaks: AtomicBool,
+    }
+
+    impl Agent for Stubborn {
+        fn about(&self) -> &'static About {
+            assert!(!self.breaks.swap(false, Ordering::Relaxed), "as asked for");
+            &About {
+                id: "stubborn",
+                owned_by: "tests",
+                name: "Stubborn",
+                instructions: "",
+                resume: "",
+                sign_in: "",
+                site: "",
+                permissions: &[],
+                changes_at_once: true,
+            }
+        }
+
+        fn is_installed(&self) -> bool {
+            true
+        }
+
+        fn start(&self, _: Setup) -> Result<Running> {
+            let (running, report, _) = Running::new();
+            *self.report.lock().unwrap() = Some(report);
+            Ok(running)
+        }
+
+        fn models(&self) -> BoxFuture<'_, Result<Vec<Model>>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+
+        fn workspaces(&self) -> BoxFuture<'_, Vec<PathBuf>> {
+            Box::pin(async { Vec::new() })
+        }
+
+        fn sessions(&self, _: PathBuf) -> BoxFuture<'_, Vec<Past>> {
+            Box::pin(async { Vec::new() })
+        }
+
+        fn history(&self, _: String, _: Option<String>) -> BoxFuture<'_, Result<Vec<Item>>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+    }
+
+    /// The agent, which runs, and its session.
+    fn started() -> (Arc<Stubborn>, Arc<Session>) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(&dir.path().join("store")).unwrap());
+        let agent = Arc::<Stubborn>::default();
+        let session = Session::new("conv", agent.clone(), store, Responses::default());
+        let setup = Setup {
+            conversation: "conv".into(),
+            workspace: dir.path().into(),
+            folders: Vec::new(),
+            permissions: Permissions::default(),
+            model: None,
+            effort: None,
+            session: None,
+            fork: false,
+            rewind: None,
+            title: None,
+        };
+        session.run(&mut session.lock(), setup).unwrap();
+        (agent, session)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_agent_that_never_leaves_does_not_keep_starfen_open() {
+        let (_agent, session) = started();
+        let before = Instant::now();
+        session.close().await;
+        assert!(before.elapsed() <= LEAVING, "{:?}", before.elapsed());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_the_user_has_to_answer_is_there_for_as_long_as_it_takes() {
+        let (agent, session) = started();
+        let report = agent.report.lock().unwrap().clone().unwrap();
+        let ask = Ask {
+            id: "ask".into(),
+            call: "call".into(),
+            tool: "Bash".into(),
+            input: "{}".into(),
+            action: Action::default(),
+            wants: Wants::permission(None),
+        };
+        report.send(Step::Ask(vec![ask])).unwrap();
+        session.until(|state| state.waiting.is_some()).await;
+        let asking = session.standing().response.unwrap();
+        let outlives_an_hour = || {
+            let Some(live) = session.responses.get(&asking) else {
+                return false;
+            };
+            live.age();
+            drop(live);
+            session.responses.add(Live::new("another", "conv"));
+            session.responses.get(&asking).is_some()
+        };
+        assert!(outlives_an_hour());
+        session.stop(&asking);
+        // What packs it can hold it for a moment longer.
+        for _ in 0..100 {
+            if !outlives_an_hour() {
+                return;
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+        panic!("nobody has to answer it any longer");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_mistake_while_listening_ends_the_response_and_the_run() {
+        let (agent, session) = started();
+        let report = agent.report.lock().unwrap().clone().unwrap();
+        report.send(Step::Began).unwrap();
+        session.until(|state| state.writer.is_some()).await;
+        assert_eq!(session.doing().status, "working");
+        let response = session.lock().latest.clone().unwrap();
+        let live = session.responses.get(&response).unwrap();
+
+        agent.breaks.store(true, Ordering::Relaxed);
+        report.send(Step::Lost).unwrap();
+        session.until(|state| state.run.is_none()).await;
+        assert_eq!(session.doing().status, "asleep");
+        assert_eq!(live.body()["status"], "failed");
     }
 }

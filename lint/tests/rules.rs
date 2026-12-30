@@ -39,11 +39,26 @@ const DOMAINS: [&str; 10] = [
 /// What the name of a made-up model may begin with.
 const MODELS: [&str; 5] = ["gpt-", "claude-", "qwen", "llama", "gemini"];
 
+/// Words in the names of real models. New models come all the time, so no code may look for these.
+const MODEL_WORDS: [&str; 13] = [
+    "gpt", "opus", "sonnet", "haiku", "fable", "llama", "mistral", "deepseek", "mini", "nano",
+    "flash", "lite", "luna",
+];
+
 /// Names in the examples of standards, which tests take as they are.
 const STANDARDS: [&str; 1] = [
     // RFC 9449 signed a proof with this address in it.
     "resource.example.org",
 ];
+
+/// Whose home folder a path may name: people who are made up. A real one tells whose computer it was.
+const HOMES: [&str; 3] = ["mia", "kim", "me"];
+
+/// This file, which names a folder of nobody's to try that rule with.
+const RULES: &str = "lint/tests/rules.rs";
+
+/// Where each project says which version it is. They are released together, under one tag.
+const VERSIONS: [&str; 2] = ["server/Cargo.toml", "apps/mac/scripts/Info.plist"];
 
 #[test]
 fn the_server_is_rust() {
@@ -67,10 +82,9 @@ fn comments_are_at_most_two_lines() {
     let mut long = Vec::new();
     for path in files(&root) {
         let name = relative(&root, &path);
-        if marks(&name).0.is_empty() {
+        let Ok(text) = fs::read_to_string(&path) else {
             continue;
-        }
-        let text = fs::read_to_string(&path).unwrap();
+        };
         for (line, lines) in comments(&name, &text) {
             if lines > LONGEST {
                 long.push(format!("{name}:{line} has {lines} lines"));
@@ -88,10 +102,47 @@ fn comments_are_at_most_two_lines() {
 fn a_comment_is_counted_in_lines() {
     let rust = "// one\n// two\n// three\nfn a() {}\n/// four\nfn b() {} // five\n/* six */\n";
     assert_eq!(comments("a.rs", rust), [(1, 3), (5, 1), (7, 1)]);
+    let swift = "/// one\n/// two\n/// three\nfunc a() {}\n// four\nlet b = 1 // five\n";
+    assert_eq!(comments("a.swift", swift), [(1, 3), (5, 1)]);
     let page = "<!--\nA page.\n-->\n<script>\n  // one\n  /* two\n  three */\n</script>\n";
     assert_eq!(comments("a.html", page), [(1, 3), (5, 1), (6, 2)]);
     let settings = "# one\n# two\nkey = \"# not one\"\n";
     assert_eq!(comments("a.toml", settings), [(1, 2)]);
+    let script = "#!/bin/sh\n# one\n# two\nset -eu\n  # three\necho '# not one'\n";
+    assert_eq!(comments("scripts/build", script), [(2, 2), (5, 1)]);
+    assert_eq!(comments("LICENSE", "# not one\n"), []);
+}
+
+#[test]
+fn nothing_depends_on_what_a_model_is_called() {
+    let root = root();
+    let mut guesses = Vec::new();
+    for place in ["server", "apps/mac/Sources"] {
+        for path in files(&root.join(place)) {
+            let name = relative(&root, &path);
+            let is_code = [".rs", ".swift", ".html"]
+                .iter()
+                .any(|end| name.ends_with(end));
+            let Ok(code) = fs::read_to_string(&path) else {
+                continue;
+            };
+            if is_code && !name.starts_with("server/tests/") {
+                let found = model_words(&code).into_iter();
+                guesses.extend(found.map(|(line, word)| format!("{name}:{line}: {word}")));
+            }
+        }
+    }
+    assert!(
+        guesses.is_empty(),
+        "Take what a provider's list says about a model, or let the user pick, but never guess by its name:\n{}",
+        guesses.join("\n")
+    );
+}
+
+#[test]
+fn a_guess_by_the_name_of_a_model_is_found() {
+    let code = "id.starts_with(\"gpt-\")\nline == \"Opus\" || line == 'mini'\nlet all = \"mp3 ogg opus\";\n#[cfg(test)]\n\"mini\"";
+    assert_eq!(model_words(code), [(1, "gpt-"), (2, "Opus"), (2, "mini")]);
 }
 
 #[test]
@@ -220,9 +271,103 @@ fn a_workflow_is_told_by_its_name_and_triggers() {
     );
 }
 
+#[test]
+fn nothing_names_a_folder_of_a_real_computer() {
+    let root = root();
+    let mut real = Vec::new();
+    for path in files(&root) {
+        let name = relative(&root, &path);
+        let Ok(text) = fs::read_to_string(&path) else {
+            continue;
+        };
+        if name != RULES {
+            let found = homes(&text).into_iter();
+            real.extend(found.map(|(line, who)| format!("{name}:{line}: /Users/{who}")));
+        }
+    }
+    assert!(
+        real.is_empty(),
+        "A path names the home of somebody made up, such as /Users/{}, and never a real one:\n{}",
+        HOMES[0],
+        real.join("\n")
+    );
+}
+
+#[test]
+fn a_folder_of_a_real_computer_is_found() {
+    let text = "cd /Users/mia/Desktop\nopen \"/Users/somebody/Desktop\"\nls /Users/$USER /Users/\n";
+    assert_eq!(homes(text), [(2, "somebody")]);
+}
+
+#[test]
+fn every_project_says_the_same_version() {
+    let root = root();
+    let mut said: Vec<(&str, String)> = Vec::new();
+    for name in VERSIONS {
+        // A project that isn't there yet, such as a client in a repository that's only begun, says none.
+        let Ok(text) = fs::read_to_string(root.join(name)) else {
+            continue;
+        };
+        let version = version(name, &text).unwrap_or_else(|| panic!("{name} says no version."));
+        said.push((name, version.to_owned()));
+    }
+    for (name, version) in &said {
+        let (first, theirs) = &said[0];
+        assert!(
+            is_release(version),
+            "{name} says {version}. A file says three numbers, such as 0.2.0. What a build in between is called is worked out as it's built."
+        );
+        assert_eq!(
+            version, theirs,
+            "{name} says {version}, and {first} says {theirs}. What is released together has one version: change them in the same pull request."
+        );
+    }
+}
+
+#[test]
+fn a_version_is_found_in_each_kind_of_file() {
+    let cargo =
+        "[package]\nname = \"a\"\nversion = \"0.2.0\"\n\n[dependencies]\nb = { version = \"1\" }\n";
+    assert_eq!(version("server/Cargo.toml", cargo), Some("0.2.0"));
+    assert_eq!(
+        version("server/Cargo.toml", "[dependencies]\nversion = \"1\"\n"),
+        None
+    );
+    let plist = "<key>CFBundleShortVersionString</key>\n\t<string>0.2.0</string>\n<key>CFBundleVersion</key>\n<string>7</string>";
+    assert_eq!(version("apps/mac/scripts/Info.plist", plist), Some("0.2.0"));
+    assert!(is_release("0.2.0") && is_release("12.0.3"));
+    assert!(
+        !is_release("0.2")
+            && !is_release("0.2.0-dev.3")
+            && !is_release("v0.2.0")
+            && !is_release("0..1")
+    );
+}
+
 /// The repository, with this folder in it.
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
+}
+
+/// The version that a project's own file says: of the package in a `Cargo.toml`, of the app in an `Info.plist`.
+fn version<'a>(name: &str, text: &'a str) -> Option<&'a str> {
+    if name.ends_with(".plist") {
+        let after = text.split_once("<key>CFBundleShortVersionString</key>")?.1;
+        return Some(after.split_once("<string>")?.1.split_once("</string>")?.0);
+    }
+    let package = text.split_once("[package]")?.1;
+    let package = package.split_once("\n[").map_or(package, |(own, _)| own);
+    let line = package.lines().find(|line| line.starts_with("version"))?;
+    Some(line.split_once('"')?.1.split_once('"')?.0)
+}
+
+/// Whether these are three numbers with dots between, as a release is called.
+fn is_release(version: &str) -> bool {
+    let parts: Vec<&str> = version.split('.').collect();
+    parts.len() == 3
+        && parts
+            .iter()
+            .all(|part| !part.is_empty() && part.bytes().all(|digit| digit.is_ascii_digit()))
 }
 
 /// Every file under `dir`, apart from what's built and what git keeps out. A folder that isn't
@@ -235,7 +380,15 @@ fn files(dir: &Path) -> Vec<PathBuf> {
     for entry in fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
         let name = path.file_name().unwrap().to_string_lossy();
-        if ["target", ".git", "node_modules", ".DS_Store", ".env"].contains(&&*name) {
+        let kept_out = [
+            "target",
+            ".build",
+            ".git",
+            "node_modules",
+            ".DS_Store",
+            ".env",
+        ];
+        if kept_out.contains(&&*name) {
             continue;
         }
         if path.is_dir() {
@@ -256,21 +409,25 @@ fn relative(root: &Path, path: &Path) -> String {
 type Around = (&'static str, &'static str);
 
 /// What begins a comment on a line of its own, and what goes around one of several lines.
-fn marks(name: &str) -> (&'static [&'static str], &'static [Around]) {
+fn marks(name: &str, text: &str) -> (&'static [&'static str], &'static [Around]) {
     match name.rsplit('.').next() {
-        Some("rs") => (&["//"], &[("/*", "*/")]),
+        Some("rs" | "swift") => (&["//"], &[("/*", "*/")]),
         Some("html") => (&["//"], &[("/*", "*/"), ("<!--", "-->")]),
-        Some("yml" | "yaml" | "toml") => (&["#"], &[]),
+        Some("svg" | "plist") => (&[], &[("<!--", "-->")]),
+        Some("yml" | "yaml" | "toml" | "sh" | "py") => (&["#"], &[]),
         Some("sql") => (&["--"], &[("/*", "*/")]),
+        // A script has no ending. Its first line says what runs it.
+        _ if text.starts_with("#!") => (&["#"], &[]),
         _ => (&[], &[]),
     }
 }
 
 /// Where each comment begins, counted from 1, and how many lines it has.
 fn comments(name: &str, text: &str) -> Vec<(usize, usize)> {
-    let (starts, arounds) = marks(name);
+    let (starts, arounds) = marks(name, text);
     let lines: Vec<&str> = text.lines().map(str::trim_start).collect();
-    let is_line = |line: &str| starts.iter().any(|s| line.starts_with(s));
+    let is_line =
+        |line: &str| !line.starts_with("#!") && starts.iter().any(|s| line.starts_with(s));
     let mut found = Vec::new();
     let mut at = 0;
     while at < lines.len() {
@@ -326,6 +483,21 @@ fn texts(code: &str) -> Vec<(usize, &str)> {
             quoted(rest).map_or(first.len_utf8(), |found| text(0, found))
         };
     }
+    found
+}
+
+/// Each text that's only a word from the name of a model, by its line, leaving out what's in tests.
+fn model_words(code: &str) -> Vec<(usize, &str)> {
+    let code = code.split("#[cfg(test)]").next().unwrap_or(code);
+    let mut found = Vec::new();
+    for (line, text) in code.lines().enumerate() {
+        let parts = text.split(['"', '\'', '`']);
+        found.extend(parts.map(|part| (line + 1, part)));
+    }
+    found.retain(|(_, part)| {
+        let word = part.trim_matches(['-', '_', '.', ' ']).to_lowercase();
+        MODEL_WORDS.contains(&&*word)
+    });
     found
 }
 
@@ -458,6 +630,21 @@ fn triggers(text: &str) -> Vec<&str> {
         }
         if indent == *depth.get_or_insert(indent) {
             found.push(words.split(':').next().unwrap_or(words).trim());
+        }
+    }
+    found
+}
+
+/// The home folders in `text` that aren't made up: the line of each, counted from 1, and whose it is.
+fn homes(text: &str) -> Vec<(usize, &str)> {
+    let mut found = Vec::new();
+    for (at, start) in text.match_indices("/Users/") {
+        let rest = &text[at + start.len()..];
+        let is_name = |letter: char| letter.is_alphanumeric() || "._-".contains(letter);
+        let end = rest.find(|letter: char| !is_name(letter));
+        let who = &rest[..end.unwrap_or(rest.len())];
+        if !who.is_empty() && !HOMES.contains(&who) {
+            found.push((text[..at].matches('\n').count() + 1, who));
         }
     }
     found

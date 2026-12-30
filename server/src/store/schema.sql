@@ -17,7 +17,42 @@ CREATE TABLE IF NOT EXISTS items (
     body            TEXT NOT NULL          -- the whole item as JSON, exactly as the API returns it
 );
 
+-- Those items that are long. What programs wrote is most of all that's here, and packed it takes a
+-- quarter of the room. In `items`, such a one only has what queries look for.
+CREATE TABLE IF NOT EXISTS packed (
+    seq  INTEGER PRIMARY KEY REFERENCES items (seq) ON DELETE CASCADE,
+    body BLOB NOT NULL                     -- the whole item as JSON, deflated
+);
+
 CREATE INDEX IF NOT EXISTS items_by_conversation ON items (conversation_id, seq);
+
+-- What refers to a call: the call itself and its output by its `call_id`, and what an agent heard of
+-- it later by its ID.
+CREATE INDEX IF NOT EXISTS items_by_call
+    ON items (coalesce(body ->> '$.result.id', body ->> '$.call_id'))
+    WHERE coalesce(body ->> '$.result.id', body ->> '$.call_id') IS NOT NULL;
+
+-- What the user decided when an agent asked. An agent only remembers what came of the call, so this is
+-- kept here, for every agent, without what the call says too.
+CREATE TABLE IF NOT EXISTS decisions (
+    conversation_id TEXT    NOT NULL REFERENCES conversations (id) ON DELETE CASCADE,
+    call            TEXT    NOT NULL,  -- the ID of what it asked for
+    id              TEXT    NOT NULL,  -- of the request
+    asked           TEXT    NOT NULL,  -- JSON: what the request said besides
+    answer          TEXT    NOT NULL,  -- JSON
+    at              INTEGER NOT NULL,  -- Unix seconds
+    PRIMARY KEY (conversation_id, call, id)
+) WITHOUT ROWID;
+
+-- The sessions that agents had for conversations. This stays when those go, so that the past
+-- sessions of a folder don't bring back what the user deleted.
+CREATE TABLE IF NOT EXISTS sessions (
+    agent           TEXT    NOT NULL,
+    id              TEXT    NOT NULL,  -- the agent chose it
+    conversation_id TEXT    NOT NULL,
+    deleted_at      INTEGER,           -- when its conversation was, in Unix seconds
+    PRIMARY KEY (agent, id, conversation_id)
+) WITHOUT ROWID;
 
 -- What was said, so that it can be found: the words of some items, without the pictures, and
 -- without all that was done in between.
@@ -39,6 +74,26 @@ CREATE TABLE IF NOT EXISTS files (
     purpose    TEXT    NOT NULL,         -- such as user_data
     device     INTEGER NOT NULL,         -- with `inode`, what the file is
     inode      INTEGER NOT NULL
+);
+
+-- Which conversations were given a file. Each file also has a row without one, from the start. If it
+-- lacks that, it's older than this table, and nobody knows who else was given it.
+CREATE TABLE IF NOT EXISTS attached (
+    file_id         TEXT NOT NULL REFERENCES files (id) ON DELETE CASCADE,
+    conversation_id TEXT REFERENCES conversations (id) ON DELETE CASCADE,
+    UNIQUE (file_id, conversation_id)
+);
+
+CREATE INDEX IF NOT EXISTS attached_by_conversation ON attached (conversation_id);
+
+-- What clients remember here, so that the user's other devices have it too. Only they know what it
+-- means, so a new kind of it needs no change here.
+CREATE TABLE IF NOT EXISTS states (
+    seq        INTEGER PRIMARY KEY AUTOINCREMENT,
+    id         TEXT    NOT NULL UNIQUE,  -- a client chose it, such as personal.look
+    value      TEXT    NOT NULL,         -- any JSON
+    version    INTEGER NOT NULL,         -- goes up with each change
+    updated_at INTEGER NOT NULL          -- Unix seconds
 );
 
 -- Who may use this server. A key is shown once, when it's made. Here is only its hash, so a copy of

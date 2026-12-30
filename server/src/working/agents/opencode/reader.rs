@@ -1,42 +1,32 @@
-//! Makes steps out of what happens in a turn of OpenCode. The history has the same parts, only all
-//! of them at once.
+//! Makes steps out of what happens in a turn of OpenCode. The history has the same in it, only all of
+//! that at once.
 
 use std::{
     collections::{HashMap, HashSet},
-    fs, mem,
+    mem,
+    path::PathBuf,
 };
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use super::{
-    list,
-    rules::is_plan,
-    text,
-    tools::{Call, PLAN},
-};
+use super::{list, text, tools::Call};
 use crate::{
     objects::Usage,
-    working::agent::{Compacted, Step},
+    working::agent::{Action, Compacted, Step},
 };
 
 #[derive(Default)]
 pub struct Reader {
     /// What the tools of the user's servers begin with.
     pub servers: Vec<String>,
-    /// Who wrote each of the messages in this turn.
-    authors: HashMap<String, Author>,
-    /// The message that it's still writing.
-    current: Option<String>,
-    /// The texts that aren't done.
-    texts: HashMap<String, Text>,
-    /// The calls that aren't done, also those of helpers, and the input that was passed on.
-    calls: HashMap<Place, (Call, Option<String>)>,
-    /// Those that are done. OpenCode may still change something about them later.
-    done: HashSet<String>,
-    /// What its plan says, as far as it's known.
-    plan: String,
-    /// It's summing up the conversation. This is the ID of that, and the summary.
-    compaction: Option<(String, String)>,
+    /// Where it works.
+    folder: PathBuf,
+    /// The calls that aren't done, also those of helpers.
+    calls: HashMap<Place, Open>,
+    /// The texts of which some came already.
+    texts: HashSet<String>,
+    /// It's summing up the conversation. This is the ID of that.
+    compaction: Option<String>,
     usage: Usage,
     /// How many tokens it has in mind, and how many it had before it summed up the conversation.
     pub size: u64,
@@ -44,244 +34,275 @@ pub struct Reader {
 }
 
 /// The message and the number of a call. Only both together are unique.
-type Place = (String, String);
-
-#[derive(Clone, Copy, PartialEq)]
-enum Author {
-    User,
-    OpenCode,
-    /// It sums up the conversation for itself.
-    Summary,
-}
+pub type Place = (String, String);
 
 #[derive(Default)]
-struct Text {
-    is_thought: bool,
-    /// Whether some of it came already.
-    was_streamed: bool,
+struct Open {
+    call: Call,
+    /// What was passed on about it.
+    told: Option<(String, Action)>,
 }
 
 impl Reader {
-    /// The tools of the user's servers begin with one of these `prefixes`.
-    pub fn new(prefixes: Vec<String>) -> Self {
+    pub fn new(folder: impl Into<PathBuf>) -> Self {
         Self {
-            servers: prefixes,
+            folder: folder.into(),
             ..Self::default()
         }
     }
 
-    /// There's a message, or it's different now.
-    pub fn begin(&mut self, message: &Value) {
-        let id = text(&message["id"]);
-        let author = match message["role"].as_str() {
-            Some("user") => Author::User,
-            _ if message["summary"] == true => Author::Summary,
-            _ => Author::OpenCode,
-        };
-        if author != Author::User && message["time"]["completed"].is_null() {
-            self.current = Some(id.clone());
-        } else if self.current.as_ref() == Some(&id) {
-            self.current = None;
-        }
-        self.authors.insert(id, author);
-    }
-
-    /// Whether the newest message isn't complete.
-    pub fn is_writing(&self) -> bool {
-        self.current.is_some()
-    }
-
-    /// A message is complete.
-    pub fn finish(&mut self, message: &Value) -> Vec<Step> {
-        if message["summary"] != true {
-            return Vec::new();
-        }
-        let Some((id, summary)) = self.compaction.take() else {
-            return Vec::new();
-        };
-        let result = message["error"].is_null().then_some(Compacted {
-            before: self.size_before,
-            after: self.size,
-            summary,
-        });
-        vec![Step::Compacted { id, result }]
-    }
-
-    /// A part of a message is there, or it's different now.
-    pub fn read(&mut self, part: &Value) -> Vec<Step> {
-        let message = text(&part["messageID"]);
-        let Some(author) = self.authors.get(&message) else {
-            return Vec::new();
-        };
-        match (author, part["type"].as_str().unwrap_or_default()) {
-            (Author::User, "compaction") => {
-                let id = text(&part["id"]);
-                self.size_before = self.size;
-                self.compaction = Some((id.clone(), String::new()));
-                vec![Step::Compacting { id }]
-            }
-            (Author::User, _) => Vec::new(),
-            (Author::Summary, "text") => {
-                if let Some((_, summary)) = &mut self.compaction {
-                    *summary = text(&part["text"]);
-                }
+    /// Something happened. `about` says more.
+    pub fn read(&mut self, what: &str, about: &Value) -> Vec<Step> {
+        match what {
+            "session.text.delta" => self.add(about, false),
+            "session.reasoning.delta" => self.add(about, true),
+            "session.text.ended" => self.end_text(about, false),
+            "session.reasoning.ended" => self.end_text(about, true),
+            "session.step.ended" | "session.step.failed" => {
+                self.count(&about["tokens"]);
                 Vec::new()
             }
-            (author, "step-finish") => {
-                self.size = size(&part["tokens"]);
-                if *author == Author::Summary {
-                    // That's all that's left of the conversation.
-                    self.size = count(&part["tokens"], "output");
-                }
-                self.count(&part["tokens"]);
-                Vec::new()
+            "session.compaction.started" => {
+                let id = match about["inputID"].as_str() {
+                    Some(id) => id.to_owned(),
+                    None => format!("compaction-{}", self.size),
+                };
+                self.begin_compaction(id)
             }
-            (Author::OpenCode, "text" | "reasoning") => self.text(part),
-            (Author::OpenCode, "tool") => self.call(part),
+            "session.compaction.ended" => self.end_compaction(about, Some(&about["text"])),
+            "session.compaction.failed" => self.end_compaction(about, None),
+            _ => self.call(what, about),
+        }
+    }
+
+    /// The same, but only for what a tool does. That's what a helper is seen to do, and asks about.
+    pub fn follow(&mut self, what: &str, about: &Value) -> Vec<Step> {
+        self.call(what, about)
+    }
+
+    fn call(&mut self, what: &str, about: &Value) -> Vec<Step> {
+        let place = || place(&about["assistantMessageID"], &about["id"]);
+        match what {
+            "session.tool.input.started" => self.begin_call(place(), &text(&about["name"])),
+            "session.tool.input.delta" => {
+                let id = id(&place());
+                let delta = text(&about["delta"]);
+                vec![Step::CallInput { id, delta }]
+            }
+            "session.tool.called" => self.hear_input(&place(), &about["input"]),
+            "session.tool.progress" => self.learn(&place(), &about["metadata"]),
+            "session.tool.success" | "session.tool.failed" => self.end_call(&place(), about),
             _ => Vec::new(),
         }
     }
 
     /// It wrote a bit more of a text.
-    pub fn add(&mut self, id: &str, delta: &str) -> Vec<Step> {
-        let Some(text) = self.texts.get_mut(id) else {
-            return Vec::new();
+    fn add(&mut self, about: &Value, is_thought: bool) -> Vec<Step> {
+        let (id, delta) = (text_id(about, is_thought), text(&about["delta"]));
+        self.texts.insert(id.clone());
+        vec![write(is_thought, id, delta)]
+    }
+
+    fn end_text(&mut self, about: &Value, is_thought: bool) -> Vec<Step> {
+        let id = text_id(about, is_thought);
+        let done = Step::TextDone { id: id.clone() };
+        if self.texts.remove(&id) {
+            return vec![done];
+        }
+        let text = text(&about["text"]);
+        match text.trim().is_empty() {
+            true => Vec::new(),
+            false => vec![write(is_thought, id, text), done],
+        }
+    }
+
+    fn begin_call(&mut self, place: Place, tool: &str) -> Vec<Step> {
+        let call = Call {
+            id: id(&place),
+            tool: tool.to_owned(),
+            folder: self.folder.clone(),
+            ..Call::default()
         };
-        text.was_streamed = true;
-        vec![write(text.is_thought, id, delta)]
+        let step = Step::Call {
+            id: call.id.clone(),
+            name: call.tool.clone(),
+            action: call.action(&self.servers),
+        };
+        self.calls.insert(place, Open { call, told: None });
+        vec![step]
     }
 
-    fn text(&mut self, part: &Value) -> Vec<Step> {
-        let id = text(&part["id"]);
-        let is_thought = part["type"] == "reasoning";
-        if part["time"]["end"].is_null() {
-            self.texts.entry(id).or_insert(Text {
-                is_thought,
-                was_streamed: false,
-            });
-            return Vec::new();
+    fn hear_input(&mut self, place: &Place, input: &Value) -> Vec<Step> {
+        // It may have begun before anybody listened.
+        let mut steps = match self.calls.contains_key(place) {
+            true => Vec::new(),
+            false => self.begin_call(place.clone(), ""),
+        };
+        if let Some(open) = self.calls.get_mut(place) {
+            open.call.input = input.clone();
         }
-        let known = self.texts.remove(&id).unwrap_or_default();
-        let mut steps = Vec::new();
-        if !known.was_streamed {
-            steps.push(write(is_thought, &id, &text(&part["text"])));
-        }
-        steps.push(Step::TextDone { id });
+        steps.extend(self.ready(place));
         steps
     }
 
-    fn call(&mut self, part: &Value) -> Vec<Step> {
-        let (id, state) = (text(&part["id"]), &part["state"]);
-        if self.done.contains(&id) {
-            return Vec::new();
-        }
-        let at = place(part);
-        let is_new = !self.calls.contains_key(&at);
-        self.follow(part);
-        let mut steps = Vec::new();
-        if is_new && let Some((call, _)) = self.calls.get(&at) {
-            steps.push(Step::Call {
-                id: id.clone(),
-                name: call.tool.clone(),
-                action: call.action(&self.servers),
-            });
-        }
-        if state["status"] != "pending" {
-            steps.extend(self.ready(&at));
-        }
-        let is_done = state["status"] == "completed" || state["status"] == "error";
-        if is_done && let Some((call, _)) = self.calls.remove(&at) {
-            let (output, failed) = call.result(state);
-            if !failed {
-                self.remember_plan(&call);
-            }
-            self.done.insert(id.clone());
-            steps.push(Step::CallDone { id, output, failed });
-        }
-        steps
-    }
-
-    /// Remember how a call looks now. That's all there is to do for one of a helper.
-    pub fn follow(&mut self, part: &Value) {
-        if part["type"] != "tool" {
-            return;
-        }
-        let state = &part["state"];
-        let (call, _) = self.calls.entry(place(part)).or_default();
-        call.id = text(&part["id"]);
-        call.tool = text(&part["tool"]);
-        call.input = state["input"].clone();
-        for (name, detail) in state["metadata"].as_object().into_iter().flatten() {
-            call.details.insert(name.clone(), detail.clone());
-        }
-        if call.tool == PLAN {
-            let plan = call.details.entry("plan");
-            plan.or_insert_with(|| self.plan.clone().into());
-        }
-    }
-
-    /// When it's done with its plan, it only tells where that is. So keep in mind what it wrote.
-    fn remember_plan(&mut self, call: &Call) {
-        let of = |name: &str| text(&call.input[name]);
-        match call.tool.as_str() {
-            "write" if is_plan(&of("filePath")) => self.plan = of("content"),
-            "edit" if is_plan(&of("filePath")) => {
-                let (old, new) = (of("oldString"), of("newString"));
-                self.plan = self.plan.replacen(&old, &new, 1);
-            }
-            "apply_patch" => {
-                let files = call.details.get("files").into_iter().flat_map(list);
-                let mut paths = files.map(|file| text(&file["filePath"]));
-                if let Some(path) = paths.find(|path| is_plan(path)) {
-                    self.plan = fs::read_to_string(path).unwrap_or_default();
-                }
-            }
-            _ => {}
-        }
-    }
-
-    /// OpenCode told more about a call when it asked for something.
-    pub fn learn(&mut self, request: &Value, details: &Value) -> Vec<Step> {
-        let place = asked(request);
-        let Some((call, passed_on)) = self.calls.get_mut(&place) else {
+    /// OpenCode told more about a call, such as when it asked for something.
+    pub fn learn(&mut self, place: &Place, details: &Value) -> Vec<Step> {
+        let Some(open) = self.calls.get_mut(place) else {
             return Vec::new();
         };
         for (name, detail) in details.as_object().into_iter().flatten() {
-            call.details.insert(name.clone(), detail.clone());
+            open.call.details.insert(name.clone(), detail.clone());
         }
-        match passed_on.take() {
-            Some(_) => self.ready(&place).into_iter().collect(),
+        match open.told {
+            Some(_) => self.ready(place).into_iter().collect(),
             // It didn't get that far yet.
             None => Vec::new(),
         }
     }
 
-    /// The call that a request belongs to.
-    pub fn find(&self, request: &Value) -> Option<&Call> {
-        let (call, _) = self.calls.get(&asked(request))?;
-        Some(call)
+    /// `state` is how it ended.
+    fn end_call(&mut self, place: &Place, state: &Value) -> Vec<Step> {
+        let mut steps = self.learn(place, &state["metadata"]);
+        let Some(Open { mut call, told }) = self.calls.remove(place) else {
+            return steps;
+        };
+        let (output, failed) = call.result(state);
+        if call.tool == "write" && !failed && !output.starts_with("Created") {
+            // Only now it says that there was one before.
+            call.details.insert("exists".into(), json!(true));
+        }
+        let told = told.map(|(_, action)| action);
+        let action = call.action(&self.servers);
+        if told.is_some_and(|told| told != action) {
+            let (id, input) = (call.id.clone(), call.input.to_string());
+            steps.push(Step::CallReady { id, input, action });
+        }
+        let id = call.id;
+        steps.push(Step::CallDone { id, output, failed });
+        steps
+    }
+
+    /// The call at a place.
+    pub fn find(&self, place: &Place) -> Option<&Call> {
+        Some(&self.calls.get(place)?.call)
     }
 
     /// A call is complete. This tells so only once, unless it looks different now.
     fn ready(&mut self, place: &Place) -> Option<Step> {
-        if !self.authors.contains_key(&place.0) {
-            return None; // This is one of a helper.
-        }
-        let (call, passed_on) = self.calls.get_mut(place)?;
-        let input = call.input.to_string();
-        if passed_on.as_ref() == Some(&input) {
+        let open = self.calls.get_mut(place)?;
+        let now = (open.call.input.to_string(), open.call.action(&self.servers));
+        if open.told.as_ref() == Some(&now) {
             return None;
         }
-        *passed_on = Some(input.clone());
-        Some(Step::CallReady {
-            id: call.id.clone(),
-            input,
-            action: call.action(&self.servers),
-        })
+        open.told = Some(now.clone());
+        let (input, action) = now;
+        let id = open.call.id.clone();
+        Some(Step::CallReady { id, input, action })
+    }
+
+    fn begin_compaction(&mut self, id: String) -> Vec<Step> {
+        self.size_before = self.size;
+        self.compaction = Some(id.clone());
+        vec![Step::Compacting { id }]
+    }
+
+    fn end_compaction(&mut self, about: &Value, summary: Option<&Value>) -> Vec<Step> {
+        self.count(&about["tokens"]);
+        if summary.is_some() {
+            // That's all that's left of the conversation.
+            self.size = count(&about["tokens"], "output");
+        } else {
+            self.size = self.size_before;
+        }
+        let Some(id) = self.compaction.take() else {
+            return Vec::new();
+        };
+        let result = summary.map(|summary| Compacted {
+            before: self.size_before,
+            after: self.size,
+            summary: text(summary),
+        });
+        vec![Step::Compacted { id, result }]
+    }
+
+    /// A message from the history.
+    pub fn recall(&mut self, message: &Value) -> Vec<Step> {
+        let own = text(&message["id"]);
+        match message["type"].as_str().unwrap_or_default() {
+            "assistant" => {
+                let mut steps = Vec::new();
+                let (mut texts, mut thoughts) = (0, 0);
+                for part in list(&message["content"]) {
+                    match part["type"].as_str().unwrap_or_default() {
+                        kind @ ("text" | "reasoning") => {
+                            let is_thought = kind == "reasoning";
+                            let number = if is_thought {
+                                &mut thoughts
+                            } else {
+                                &mut texts
+                            };
+                            let about = json!({ "assistantMessageID": own, "ordinal": *number, "text": part["text"] });
+                            *number += 1;
+                            steps.extend(self.end_text(&about, is_thought));
+                        }
+                        "tool" => {
+                            let place = (own.clone(), text(&part["id"]));
+                            steps.extend(self.recall_call(place, part));
+                        }
+                        _ => {}
+                    }
+                }
+                self.count(&message["tokens"]);
+                steps
+            }
+            "shell" => {
+                // The user ran that there.
+                let output = message["output"]["output"].clone();
+                let part = json!({ "name": "shell", "state": {
+                    "status": if message["status"] == "running" { "running" } else { "completed" },
+                    "input": { "command": message["command"] },
+                    "content": [{ "text": output }],
+                    "metadata": { "exit": message["exit"].as_i64().unwrap_or_default() },
+                } });
+                self.recall_call((own, "shell".into()), &part)
+            }
+            "compaction" => {
+                let mut steps = self.begin_compaction(own);
+                steps.extend(match message["status"].as_str() {
+                    Some("completed") => self.end_compaction(message, Some(&message["summary"])),
+                    Some("failed") => self.end_compaction(message, None),
+                    _ => Vec::new(),
+                });
+                steps
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn recall_call(&mut self, place: Place, part: &Value) -> Vec<Step> {
+        let state = &part["state"];
+        let mut steps = self.begin_call(place.clone(), &text(&part["name"]));
+        if state["status"] == "streaming" {
+            return steps;
+        }
+        // All of it is known, so there's no need to tell it bit by bit.
+        if let Some(open) = self.calls.get_mut(&place) {
+            open.call.input = state["input"].clone();
+            open.call.details = state["metadata"].as_object().cloned().unwrap_or_default();
+        }
+        steps.extend(self.ready(&place));
+        if state["status"] == "completed" || state["status"] == "error" {
+            steps.extend(self.end_call(&place, state));
+        }
+        steps
     }
 
     /// It used the model once more.
     fn count(&mut self, tokens: &Value) {
+        if tokens.is_null() {
+            return;
+        }
+        self.size = size(tokens);
         let cache = &tokens["cache"];
         let (cache_read, cache_write) = (count(cache, "read"), count(cache, "write"));
         let reasoning = count(tokens, "reasoning");
@@ -294,14 +315,10 @@ impl Reader {
 
     /// The turn is over. Returns what's left to say about it, and what it used.
     pub fn end(&mut self) -> (Option<Step>, Usage) {
-        let usage = self.used();
-        self.authors.clear();
         self.texts.clear();
-        self.calls.clear();
-        self.current = None;
         let compaction = self.compaction.take();
-        let failed = compaction.map(|(id, _)| Step::Compacted { id, result: None });
-        (failed, usage)
+        let failed = compaction.map(|id| Step::Compacted { id, result: None });
+        (failed, self.used())
     }
 
     /// What it used since the last time.
@@ -310,20 +327,36 @@ impl Reader {
     }
 }
 
-fn write(is_thought: bool, id: &str, delta: &str) -> Step {
-    let (id, delta) = (id.to_owned(), delta.to_owned());
+fn write(is_thought: bool, id: String, delta: String) -> Step {
     match is_thought {
         true => Step::Thinking { id, delta },
         false => Step::Text { id, delta },
     }
 }
 
-fn place(part: &Value) -> Place {
-    (text(&part["messageID"]), text(&part["callID"]))
+/// OpenCode only numbers the texts of a message, and its thoughts too.
+fn text_id(about: &Value, is_thought: bool) -> String {
+    let kind = if is_thought { "thought" } else { "text" };
+    let number = about["ordinal"].as_u64().unwrap_or_default();
+    format!("{}-{kind}-{number}", text(&about["assistantMessageID"]))
 }
 
+fn place(message: &Value, call: &Value) -> Place {
+    (text(message), text(call))
+}
+
+/// The call that a request belongs to.
 pub fn asked(request: &Value) -> Place {
-    place(&request["tool"])
+    let source = match &request["source"] {
+        Value::Null => &request["metadata"]["tool"],
+        source => source,
+    };
+    place(&source["messageID"], &source["id"])
+}
+
+/// What everybody else calls it.
+pub fn id((message, call): &Place) -> String {
+    format!("{message}-{call}")
 }
 
 fn count(tokens: &Value, name: &str) -> u64 {

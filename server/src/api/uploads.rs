@@ -9,14 +9,14 @@ use axum::{
     response::Response,
 };
 use serde_json::{Value, json};
-use tokio::{fs, io::AsyncWriteExt};
+use tokio::{fs, io::AsyncWriteExt, task::spawn_blocking};
 
 use super::{
     Result,
     error::Error,
     extract::{Path, Query},
     files,
-    paging::{self, Paging},
+    paging::{self, List, Paging},
 };
 use crate::{
     objects::Invalid,
@@ -45,9 +45,8 @@ pub async fn create(
             Some("file") => {
                 let name = field.file_name().unwrap_or("File").to_owned();
                 let incoming = uploads.incoming()?;
-                let mut writing = fs::File::create(incoming.path())
-                    .await
-                    .map_err(anyhow::Error::from)?;
+                let writing = fs::File::create(incoming.path()).await;
+                let mut writing = files::writer(writing.map_err(anyhow::Error::from)?);
                 while let Some(part) = field.chunk().await.map_err(|e| invalid(e.body_text()))? {
                     writing
                         .write_all(&part)
@@ -71,14 +70,18 @@ pub async fn create(
             "Say what it's for in 'purpose', such as 'user_data'.",
         )
     })?;
-    Ok(Json(uploads.keep(incoming, &name, purpose)?.object()))
+    let (all, incoming) = (working.clone(), Arc::new(incoming));
+    let same = incoming.clone();
+    let shared = spawn_blocking(move || all.uploads().share(&same)).await;
+    shared.map_err(anyhow::Error::from)?;
+    Ok(Json(uploads.keep(&incoming, &name, purpose)?.object()))
 }
 
 pub async fn list(
     State(working): State<Arc<Working>>,
     Query(paging): Query<Paging>,
-) -> Result<Json<Value>> {
-    let files = working.uploads().list(&paging.page()?)?;
+) -> Result<Json<List<Value>>> {
+    let files = working.uploads().list(&paging.up_to(1_000)?)?;
     paging::list(files.map(|Listing { data, has_more }| Listing {
         data: data.iter().map(File::object).collect::<Vec<_>>(),
         has_more,

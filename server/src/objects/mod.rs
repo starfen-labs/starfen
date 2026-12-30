@@ -2,15 +2,19 @@
 //! Nothing here knows about HTTP or SQLite.
 
 mod conversation;
+mod decision;
 mod event;
 mod item;
 mod response;
+mod state;
 mod zone;
 
 pub use conversation::{Conversation, Metadata};
+pub use decision::Decision;
 pub use event::Event;
 pub use item::Item;
 pub use response::{Response, Status, Usage};
+pub use state::{Changed, ClientState};
 pub use zone::{choose_zone, here, host_zone, name_of, zone, zone_called};
 
 use std::{

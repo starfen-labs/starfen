@@ -1,22 +1,37 @@
 //! The whole server, from its HTTP API down to the programs it runs.
 
 mod anthropic;
+mod codex;
 mod computers;
 mod connections;
 mod conversations;
+mod decisions;
+mod deleting;
 mod fallback;
 mod files;
+mod functions;
+mod introduction;
 mod keys;
 mod leading;
+mod memory;
+mod network;
 mod openai;
+mod opencode;
+mod pack;
 mod personal;
+mod protocol;
 mod providers;
+mod questions;
 mod responses;
 mod scopes;
 mod screen;
 mod server;
+mod sessions;
+mod skills;
+mod states;
 mod tailscale;
 mod uploads;
+mod workspaces;
 
 use std::{fs, sync::Arc};
 

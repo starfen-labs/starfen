@@ -71,6 +71,19 @@ impl Trial {
     }
 }
 
+/// Switch it on where something is in the way: the switch stays where the owner put it, and
+/// there's no address. Returns what the owner reads about that.
+async fn why_not(tailscale: &Tailscale) -> String {
+    tailscale.turn(true).await.unwrap();
+    let shown = tailscale.show();
+    assert_eq!(
+        (&shown["on"], &shown["address"]),
+        (&json!(true), &Value::Null),
+        "{shown}"
+    );
+    shown["problem"].as_str().expect("a reason").to_owned()
+}
+
 /// Wait for what `start` does by itself.
 async fn started(tailscale: &Tailscale, is_there: impl Fn(&Value) -> bool) {
     for _ in 0..300 {
@@ -88,7 +101,7 @@ async fn the_forward_is_set_and_taken_away_again() {
     let tailscale = &trial.tailscale;
     assert_eq!(
         tailscale.show(),
-        json!({ "on": false, "address": null, "problem": null })
+        json!({ "on": false, "address": null, "problem": null, "fix": null })
     );
     assert_eq!(tailscale.address(), None);
     // As long as it's off, Starfen asks Tailscale nothing.
@@ -123,7 +136,7 @@ async fn the_forward_is_set_and_taken_away_again() {
     assert_eq!(trial.route(), None);
     assert_eq!(
         after.show(),
-        json!({ "on": false, "address": null, "problem": null })
+        json!({ "on": false, "address": null, "problem": null, "fix": null })
     );
     assert_eq!(trial.again().show()["on"], false);
     assert_eq!(trial.changes()[1..], [OFF, ON, OFF]);
@@ -136,10 +149,9 @@ async fn what_someone_else_set_stays() {
 
     // Another program has the address. Where that leads is its own business.
     trial.lead("http://127.0.0.1:3773");
-    let why = tailscale.turn(true).await.unwrap_err().message;
+    let why = why_not(tailscale).await;
     assert!(why.contains("Something else"), "{why}");
     assert!(!why.contains("3773") && !why.contains(" off"), "{why}");
-    assert_eq!(tailscale.show()["on"], false);
     tailscale.turn(false).await.unwrap();
     assert_eq!(trial.route().as_deref(), Some("http://127.0.0.1:3773"));
 
@@ -186,7 +198,7 @@ async fn what_starfen_set_before_moves_with_it() {
     let trial = Trial::new();
     trial.lead(HERE);
     let moved = trial.at("http://127.0.0.1:7900");
-    let why = moved.turn(true).await.unwrap_err().message;
+    let why = why_not(&moved).await;
     assert!(why.contains("Something else"), "{why}");
     assert_eq!(trial.route().as_deref(), Some(HERE));
     assert!(trial.changes().is_empty());
@@ -211,25 +223,27 @@ async fn nothing_is_set_once_the_server_stops() {
 
 #[tokio::test]
 async fn it_says_what_is_in_the_way() {
-    for (mood, reason) in [
-        ("no-https", "HTTPS isn't switched on for your tailnet"),
-        ("old", "took the command, but set nothing"),
-        ("stopped", "isn't running"),
-        ("signed-out", "isn't connected"),
+    for (mood, reason, fix) in [
+        ("no-https", "HTTPS isn't switched on for your tailnet", None),
+        ("old", "took the command, but set nothing", None),
+        // Not running, switched off by its owner, or signed out: opening it is what helps.
+        ("stopped", "Tailscale is off", Some("open")),
+        ("switched-off", "Tailscale is off", Some("open")),
+        ("signed-out", "Tailscale is signed out", Some("open")),
         // What can't be read is no sign that the address is free.
-        ("garbled", "can't be read"),
+        ("garbled", "can't be read", None),
         // A terminal keeps the address, or it's for something that isn't a page.
-        ("terminal", "Something else"),
-        ("tcp", "Something else"),
+        ("terminal", "Something else", None),
+        ("tcp", "Something else", None),
     ] {
         let trial = Trial::new();
         trial.mood(mood);
-        let why = trial.tailscale.turn(true).await.unwrap_err();
-        assert_eq!(why.param, "tailscale");
-        assert!(why.message.contains(reason), "{mood}: {}", why.message);
-        assert_eq!(trial.tailscale.show()["on"], false, "{mood}");
+        let why = why_not(&trial.tailscale).await;
+        assert!(why.contains(reason), "{mood}: {why}");
+        assert_eq!(trial.tailscale.show()["fix"], json!(fix), "{mood}");
         assert_eq!(trial.route(), None, "{mood}");
-        assert!(!trial.dir.path().join(KEPT).exists(), "{mood}");
+        // What the owner wants is kept, so that it's set once this is out of the way.
+        assert_eq!(trial.kept(), json!({ "on": true }), "{mood}");
         let changes = trial.changes();
         assert!(changes.is_empty() || mood == "old", "{mood}: {changes:?}");
     }
@@ -240,7 +254,7 @@ async fn it_says_what_is_in_the_way() {
         let trial = Trial::new();
         trial.lead(HERE);
         trial.mood(mood);
-        let why = trial.tailscale.turn(true).await.unwrap_err().message;
+        let why = why_not(&trial.tailscale).await;
         assert!(why.contains(reason), "{mood}: {why}");
         assert_eq!(trial.tailscale.address(), None, "{mood}");
         assert!(trial.changes().is_empty(), "{mood}");
@@ -256,8 +270,9 @@ async fn it_says_what_is_in_the_way() {
     let dir = tempfile::tempdir().unwrap();
     let missing = dir.path().join("nowhere");
     let tailscale = Tailscale::open(dir.path(), HERE, Some(missing.into())).unwrap();
-    let why = tailscale.turn(true).await.unwrap_err().message;
-    assert!(why.contains("isn't installed"), "{why}");
+    let why = why_not(&tailscale).await;
+    assert_eq!(why, "Tailscale isn't on this computer yet.");
+    assert_eq!(tailscale.show()["fix"], "get");
 
     // If it's on and Tailscale isn't there when the server starts, the owner sees why.
     let trial = Trial::new();
@@ -273,14 +288,17 @@ async fn it_says_what_is_in_the_way() {
         (&json!(true), &Value::Null)
     );
     assert!(
-        shown["problem"].as_str().unwrap().contains("isn't running"),
+        shown["problem"]
+            .as_str()
+            .unwrap()
+            .contains("Tailscale is off"),
         "{shown}"
     );
     // Switching it off still counts. Nothing of Starfen's is there, so nothing is left to do.
     after.turn(false).await.unwrap();
     assert_eq!(
         after.show(),
-        json!({ "on": false, "address": null, "problem": null })
+        json!({ "on": false, "address": null, "problem": null, "fix": null })
     );
 
     // If Tailscale is gone while Starfen's forward is there, the owner hears what's left to
@@ -300,6 +318,66 @@ async fn it_says_what_is_in_the_way() {
     trial.mood("");
     trial.tailscale.close().await;
     assert_eq!(trial.route(), None);
+}
+
+#[tokio::test]
+async fn whoever_asks_hears_how_it_is_now_and_it_comes_back_by_itself() {
+    let trial = Trial::new();
+    let tailscale = &trial.tailscale;
+    let asked = || {
+        let calls = fs::read_to_string(trial.dir.path().join("calls")).unwrap_or_default();
+        calls.lines().count()
+    };
+    // Off: asking costs nothing.
+    tailscale.look().await;
+    tailscale.ask().await;
+    assert_eq!(asked(), 0);
+
+    tailscale.turn(true).await.unwrap();
+    assert_eq!(tailscale.address().as_deref(), Some(there()));
+    // The owner switches Tailscale off. The switch here stays where they put it, and whoever
+    // asks hears that nothing gets through, and what would help.
+    trial.mood("switched-off");
+    tailscale.ask().await;
+    let off = "Tailscale is off, so your devices can't reach it.";
+    assert_eq!(
+        tailscale.show(),
+        json!({ "on": true, "address": null, "problem": off, "fix": "open" })
+    );
+    assert_eq!(trial.kept()["on"], true);
+
+    // Tailscale is back: so is the address, and nothing had to be set again.
+    trial.mood("");
+    tailscale.ask().await;
+    assert_eq!(
+        tailscale.show(),
+        json!({ "on": true, "address": there(), "problem": null, "fix": null })
+    );
+    assert_eq!(trial.changes(), [ON]);
+    // And if the forward went meanwhile, it's set again.
+    fs::remove_file(trial.dir.path().join("route")).unwrap();
+    tailscale.ask().await;
+    assert_eq!(trial.route().as_deref(), Some(HERE));
+    assert_eq!(trial.changes(), [ON, ON]);
+
+    // Many ask at once, as a page does that stays open: Tailscale is asked once in a while.
+    let before = asked();
+    for _ in 0..5 {
+        tailscale.look().await;
+    }
+    assert_eq!(asked(), before);
+    sleep(Duration::from_millis(3200)).await;
+    trial.mood("signed-out");
+    for _ in 0..5 {
+        tailscale.look().await;
+    }
+    assert_eq!(asked(), before + 1);
+    let shown = tailscale.show();
+    let signed_out = "Tailscale is signed out, so your devices can't reach it.";
+    assert_eq!(
+        (&shown["problem"], &shown["fix"]),
+        (&json!(signed_out), &json!("open"))
+    );
 }
 
 #[tokio::test]

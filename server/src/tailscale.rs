@@ -1,5 +1,5 @@
-//! Tailscale's forward to this server, if the owner lets Starfen keep it: set when Starfen starts,
-//! removed when it stops. It never touches a forward it didn't set, and sets none where one is.
+//! Tailscale's forward to this server, if the owner lets Starfen keep it. It never touches one
+//! that it didn't set, sets none where one is, and tells whoever asks how it is right now.
 
 use std::{
     ffi::OsString,
@@ -13,7 +13,10 @@ use std::{
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tokio::{process::Command, time::sleep, time::timeout};
+use tokio::{
+    process::Command,
+    time::{Instant, sleep, timeout},
+};
 use tracing::{info, warn};
 
 use crate::{
@@ -36,6 +39,11 @@ const CHANGE: Duration = Duration::from_secs(10);
 const AGAIN: Duration = Duration::from_secs(30);
 const TRIES: usize = 20;
 
+/// For how long what Tailscale said counts. After that, whoever asks has it asked again.
+const FRESH: Duration = Duration::from_secs(3);
+/// How long an answer waits for that, before it says what's known.
+const WAIT: Duration = Duration::from_millis(400);
+
 /// Where the command is on a Mac, if it's nowhere a shell would look.
 const MAC_APP: &str = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
 
@@ -54,6 +62,39 @@ const PUBLIC: &str = "This computer's HTTPS address in Tailscale is open to the 
                       like that. Switch Funnel off for it, then: starfen tailscale on";
 
 const UNREADABLE: &str = "Tailscale's answer can't be read.";
+
+const OFF: &str = "Tailscale is off, so your devices can't reach it.";
+const SIGNED_OUT: &str = "Tailscale is signed out, so your devices can't reach it.";
+const MISSING: &str = "Tailscale isn't on this computer yet.";
+
+/// Why the forward isn't there, in words for the owner, and what would help: `open` Tailscale, or
+/// `get` it. Without one, the words say what to do.
+#[derive(Debug)]
+struct Why {
+    words: String,
+    fix: Option<&'static str>,
+}
+
+impl Why {
+    fn open(words: &str) -> Self {
+        Self {
+            words: words.to_owned(),
+            fix: Some("open"),
+        }
+    }
+}
+
+impl From<String> for Why {
+    fn from(words: String) -> Self {
+        Self { words, fix: None }
+    }
+}
+
+impl From<&str> for Why {
+    fn from(words: &str) -> Self {
+        words.to_owned().into()
+    }
+}
 
 const STOPPING: &str = "Starfen is stopping.";
 
@@ -82,8 +123,11 @@ struct State {
     set: Option<Route>,
     /// Where other devices reach the server, once the forward is set.
     address: Option<String>,
-    /// Why it isn't set, in words for the owner.
+    /// Why it isn't set, in words for the owner, and what would help.
     problem: Option<String>,
+    fix: Option<&'static str>,
+    /// When Tailscale was last asked how it is.
+    asked: Option<Instant>,
     /// The server stops. Nothing is set from here on.
     closed: bool,
 }
@@ -132,10 +176,16 @@ impl Tailscale {
         }))
     }
 
-    /// What the owner decided, and how it's going, for clients.
+    /// What the owner decided, and how it is right now, for clients: where devices reach the
+    /// server, or why they don't, with what would help: `open` Tailscale, or `get` it.
     pub fn show(&self) -> Value {
         let state = self.state();
-        json!({ "on": state.on, "address": state.address, "problem": state.problem })
+        json!({
+            "on": state.on,
+            "address": state.address,
+            "problem": state.problem,
+            "fix": state.fix,
+        })
     }
 
     /// Where other devices reach the server, if Starfen keeps the forward and it's set.
@@ -160,34 +210,95 @@ impl Tailscale {
         on.transpose()
     }
 
-    /// Switch it on or off, from now on. Switching it on only counts if the forward could be set.
-    /// Switching it off takes away what Starfen set, and nothing that the owner made themselves.
+    /// Switch it on or off, from now on. On is what the owner wants: if the forward can't be set
+    /// yet, it says why, and sets it once that's out of the way. Off takes away what Starfen set.
     pub async fn turn(&self, on: bool) -> Result<(), Invalid> {
         let invalid = |why: String| Invalid::new("tailscale", why);
         let _busy = self.busy.lock().await;
         if self.state().closed {
             return Err(invalid(STOPPING.into()));
         }
-        let (address, problem) = if on {
-            (Some(self.set().await.map_err(invalid)?), None)
-        } else {
-            let left = self.unset().await.err().map(|why| {
-                format!(
-                    "Starfen couldn't take Tailscale's forward away. {why} To do it yourself: \
-                     tailscale serve --https={PORT} --set-path=/ off"
-                )
-            });
-            (None, left)
-        };
         let kept = self.keep(|settings| settings.on = on);
         kept.map_err(|error| invalid(format!("{error:#}.")))?;
-        match &address {
-            Some(address) => info!("other devices reach Starfen at {address}, through Tailscale"),
-            None => info!("Starfen leaves Tailscale's forward alone from now on"),
+        if on {
+            let found = self.set().await;
+            self.note(found);
+            return Ok(());
         }
+        let left = self.unset().await.err().map(|why| {
+            let why = why.words;
+            format!(
+                "Starfen couldn't take Tailscale's forward away. {why} To do it yourself: \
+                 tailscale serve --https={PORT} --set-path=/ off"
+            )
+        });
+        info!("Starfen leaves Tailscale's forward alone from now on");
         let mut state = self.state();
-        (state.address, state.problem) = (address, problem);
+        (state.address, state.problem, state.fix) = (None, left, None);
         Ok(())
+    }
+
+    /// Ask Tailscale again how it is, unless that was done a moment ago, and set the forward if
+    /// it's wanted and gone. An answer that needs this waits a moment for it, and no longer.
+    pub async fn look(self: &Arc<Self>) {
+        if !self.is_due() {
+            return;
+        }
+        let this = self.clone();
+        let asking = tokio::spawn(async move {
+            // Someone is at it already: that's enough.
+            let Ok(_busy) = this.busy.try_lock() else {
+                return;
+            };
+            if this.is_due() {
+                let found = this.set().await;
+                this.note(found);
+            }
+        });
+        let _ = timeout(WAIT, asking).await;
+    }
+
+    /// Ask Tailscale how it is right now, whenever it was asked last, and wait for all of it.
+    pub async fn ask(&self) {
+        let _busy = self.busy.lock().await;
+        let is_wanted = {
+            let state = self.state();
+            state.on && !state.closed
+        };
+        if is_wanted {
+            let found = self.set().await;
+            self.note(found);
+        }
+    }
+
+    /// Whether it's time to ask: only while the owner wants the forward, and the last answer is old.
+    fn is_due(&self) -> bool {
+        let state = self.state();
+        let is_fresh = state.asked.is_some_and(|at| at.elapsed() < FRESH);
+        state.on && !state.closed && !is_fresh
+    }
+
+    /// Keep what Tailscale said just now: where devices reach the server, or why they don't.
+    fn note(&self, found: Result<String, Why>) {
+        let mut state = self.state();
+        state.asked = Some(Instant::now());
+        if !state.on || state.closed {
+            return;
+        }
+        match found {
+            Ok(address) => {
+                if state.address.as_ref() != Some(&address) {
+                    info!("other devices reach Starfen at {address}, through Tailscale");
+                }
+                (state.address, state.problem, state.fix) = (Some(address), None, None);
+            }
+            Err(why) => {
+                if state.problem.as_ref() != Some(&why.words) {
+                    warn!("Tailscale's forward isn't set: {}", why.words);
+                }
+                (state.address, state.problem, state.fix) = (None, Some(why.words), why.fix);
+            }
+        }
     }
 
     /// When the server starts: set the forward, if the owner wants Starfen to keep it. Tailscale
@@ -198,7 +309,7 @@ impl Tailscale {
         }
         let this = self.clone();
         tokio::spawn(async move {
-            for round in 0..TRIES {
+            for _ in 0..TRIES {
                 let busy = this.busy.lock().await;
                 let is_wanted = {
                     let state = this.state();
@@ -207,24 +318,17 @@ impl Tailscale {
                 if !is_wanted {
                     return;
                 }
-                match this.set().await {
-                    Ok(address) => {
-                        info!("other devices reach Starfen at {address}, through Tailscale");
-                        let mut state = this.state();
-                        (state.address, state.problem) = (Some(address), None);
-                        return;
-                    }
-                    Err(why) => {
-                        if round == 0 {
-                            warn!("Tailscale's forward isn't set yet: {why}");
-                        }
-                        this.state().problem = Some(why);
-                    }
+                let found = this.set().await;
+                let is_set = found.is_ok();
+                this.note(found);
+                if is_set {
+                    return;
                 }
                 drop(busy);
                 sleep(AGAIN).await;
             }
-            warn!("Tailscale's forward still isn't set. `starfen tailscale on` tries it again");
+            // From here on it's set when someone asks how it is.
+            warn!("Tailscale's forward still isn't set");
         });
     }
 
@@ -239,7 +343,7 @@ impl Tailscale {
         };
         match timeout(2 * (ASK + CHANGE), closing).await {
             Ok(Ok(())) => {}
-            Ok(Err(why)) => warn!("Tailscale's forward stays: {why}"),
+            Ok(Err(why)) => warn!("Tailscale's forward stays: {}", why.words),
             Err(_) => warn!("Tailscale's forward stays: it didn't answer in time"),
         }
         self.state().address = None;
@@ -247,7 +351,7 @@ impl Tailscale {
 
     /// Have Tailscale pass other devices on to this server. Returns where they reach it, or why
     /// that didn't work, in words for the owner.
-    async fn set(&self) -> Result<String, String> {
+    async fn set(&self) -> Result<String, Why> {
         let name = self.name().await?;
         match self.holder(&name).await? {
             // It's there: Starfen's own, or one that the owner made by hand.
@@ -269,16 +373,15 @@ impl Tailscale {
     }
 
     /// This computer's name in the tailnet, if Tailscale can pass devices on to it over HTTPS.
-    async fn name(&self) -> Result<String, String> {
+    async fn name(&self) -> Result<String, Why> {
         let status = self.run(&["status", "--json"], ASK).await?;
-        let status: Value = serde_json::from_str(&status).map_err(|_| UNREADABLE.to_owned())?;
-        if status["BackendState"]
-            .as_str()
-            .is_some_and(|state| state != "Running")
-        {
-            let why = "Tailscale isn't connected on this computer. Open it and sign in, then \
-                       try again.";
-            return Err(why.into());
+        let status: Value = serde_json::from_str(&status).map_err(|_| UNREADABLE)?;
+        // Tailscale's own words for how it is. Anything but running means that nothing gets through.
+        match status["BackendState"].as_str() {
+            None | Some("Running") => {}
+            Some("NeedsLogin") => return Err(Why::open(SIGNED_OUT)),
+            Some("Starting") => return Err("Tailscale is starting.".into()),
+            Some(_) => return Err(Why::open(OFF)),
         }
         let me = &status["Self"];
         let name = me["DNSName"].as_str().unwrap_or_default();
@@ -299,7 +402,7 @@ impl Tailscale {
     }
 
     /// Set the forward where nothing is, and write down that it's Starfen's own.
-    async fn put(&self, name: &str) -> Result<(), String> {
+    async fn put(&self, name: &str) -> Result<(), Why> {
         if self.state().closed {
             return Err(STOPPING.into());
         }
@@ -313,15 +416,13 @@ impl Tailscale {
                 Ok(())
             }
             // Without HTTPS in the tailnet, the command can end well and set nothing.
-            _ => Err(format!(
-                "Tailscale took the command, but set nothing. {HTTPS_OFF}"
-            )),
+            _ => Err(format!("Tailscale took the command, but set nothing. {HTTPS_OFF}").into()),
         }
     }
 
     /// Take away what Starfen set, if it's still as it was set. Anything else stays: also a
     /// forward to this server that the owner made by hand.
-    async fn unset(&self) -> Result<(), String> {
+    async fn unset(&self) -> Result<(), Why> {
         let Some(route) = self.state().set.clone() else {
             return Ok(());
         };
@@ -340,7 +441,7 @@ impl Tailscale {
 
     /// Take the route away that was just seen to be Starfen's. With its path, only that one goes.
     /// Without, everything on the port would.
-    async fn remove(&self) -> Result<(), String> {
+    async fn remove(&self) -> Result<(), Why> {
         let https = format!("--https={PORT}");
         let off = ["serve", &https, "--set-path=/", "off"];
         if let Err(why) = self.run(&off, CHANGE).await {
@@ -352,13 +453,13 @@ impl Tailscale {
     }
 
     /// What Tailscale's HTTPS port leads to on this computer, under this name.
-    async fn holder(&self, name: &str) -> Result<Holder, String> {
+    async fn holder(&self, name: &str) -> Result<Holder, Why> {
         let status = self.run(&["serve", "status", "--json"], ASK).await?;
         // With nothing set, it's `{}`, `null`, or nothing at all. Anything else that can't be
         // read is no reason to think that the address is free.
         let status: Value = match status.trim() {
             "" => Value::Null,
-            status => serde_json::from_str(status).map_err(|_| UNREADABLE.to_owned())?,
+            status => serde_json::from_str(status).map_err(|_| UNREADABLE)?,
         };
         if !(status.is_null() || status.is_object()) {
             return Err(UNREADABLE.into());
@@ -414,7 +515,7 @@ impl Tailscale {
 
     /// Runs `tailscale`. Returns what it printed, or why it failed, in words for the owner. Its own
     /// complaints are never passed on: they can have names and keys in them.
-    async fn run(&self, words: &[&str], wait: Duration) -> Result<String, String> {
+    async fn run(&self, words: &[&str], wait: Duration) -> Result<String, Why> {
         let ask = |program: &OsString| {
             let mut command = Command::new(program);
             command.args(words).stdin(Stdio::null()).kill_on_drop(true);
@@ -433,9 +534,11 @@ impl Tailscale {
         let output = match asked {
             Ok(Ok(output)) => output,
             Ok(Err(error)) if error.kind() == ErrorKind::NotFound => {
-                return Err("Tailscale isn't installed on this computer.".into());
+                let fix = Some("get");
+                let words = MISSING.to_owned();
+                return Err(Why { words, fix });
             }
-            Ok(Err(error)) => return Err(format!("Tailscale can't be run: {error}.")),
+            Ok(Err(error)) => return Err(format!("Tailscale can't be run: {error}.").into()),
             Err(_) => return Err("Tailscale didn't answer.".into()),
         };
         if output.status.success() {
@@ -444,13 +547,13 @@ impl Tailscale {
         let said = String::from_utf8_lossy(&output.stderr).to_lowercase();
         let means = |any: &[&str]| any.iter().any(|words| said.contains(words));
         Err(if means(&["logged out", "not logged in", "needs login"]) {
-            "Tailscale is signed out on this computer. Sign in, then try again.".into()
+            Why::open(SIGNED_OUT)
         } else if means(&[
             "doesn't appear to be running",
             "is stopped",
             "failed to connect",
         ]) {
-            "Tailscale isn't running on this computer. Start it, then try again.".into()
+            Why::open(OFF)
         } else if means(&[
             "permission denied",
             "access denied",
@@ -462,7 +565,7 @@ impl Tailscale {
                 .into()
         } else {
             let words = words.join(" ");
-            format!("Tailscale said no. To see why, run it yourself: tailscale {words}")
+            format!("Tailscale said no. To see why, run it yourself: tailscale {words}").into()
         })
     }
 

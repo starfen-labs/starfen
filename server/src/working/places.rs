@@ -2,8 +2,10 @@
 //! to change only where agents work, and never what's blocked. A client can get less than that.
 
 use std::{
-    collections::HashMap,
-    env, fs, iter,
+    collections::{HashMap, HashSet},
+    env,
+    fs::{self, DirEntry, Metadata},
+    iter,
     os::unix::fs::MetadataExt,
     path::{Component, Path, PathBuf},
     sync::{MutexGuard, PoisonError},
@@ -134,6 +136,7 @@ pub struct Opened {
 /// What clients can get to right now.
 pub struct Places<'a> {
     working: &'a Working,
+    /// By the paths that the user wrote, so there can be links in them.
     blocked: Vec<Place>,
     /// Starfen's own folder.
     own: Option<Place>,
@@ -151,6 +154,16 @@ type Place = (PathBuf, Id);
 
 /// On a Mac, what the user has is also in here, under the same paths.
 const DATA: &str = "/System/Volumes/Data";
+
+/// The folders that the agent of a conversation may use. There can be links in their paths. `own`
+/// holds those that Starfen made.
+pub(super) fn folders_of(conversation: &Conversation, own: &Path) -> impl Iterator<Item = PathBuf> {
+    let metadata = &conversation.metadata;
+    let workspace = metadata.get("workspace").map(expand);
+    let workspace = workspace.unwrap_or_else(|| own.join(&conversation.id));
+    let folders = metadata.get("folders").unwrap_or_default().lines();
+    iter::once(workspace).chain(folders.map(expand))
+}
 
 /// The paths that a folder has, as far as that's known.
 fn paths(folder: &Path) -> Vec<PathBuf> {
@@ -256,6 +269,39 @@ impl Places<'_> {
         is_open.then_some(place)
     }
 
+    /// Why there's no shared folder to look at, for a client that's let into all of it.
+    pub fn unshared(&self) -> Option<&'static str> {
+        let is_all = |one: &Opened| one.shared && one.folder.as_os_str().is_empty();
+        let only = self.only.as_ref();
+        if !only.is_none_or(|only| only.iter().any(|(one, _)| is_all(one))) {
+            return None;
+        }
+        let Some(shared) = self.working.decisions().shared.clone() else {
+            return Some("No folder is shared yet.");
+        };
+        match shared.canonicalize() {
+            Ok(place) if self.is_blocked(&place) => {
+                Some("The shared folder is blocked, so nobody gets to see what's in it.")
+            }
+            Ok(_) => None,
+            Err(_) => Some(
+                "The shared folder isn't there. It was moved or deleted, or its disk isn't connected.",
+            ),
+        }
+    }
+
+    /// What something is that's in a folder that `find` found, if a client can look at it too.
+    pub fn look(&self, area: Area, path: &Path, entry: &DirEntry) -> Option<Metadata> {
+        let about = entry.metadata().ok()?;
+        if about.is_symlink() {
+            return fs::metadata(self.find(area, path)?).ok();
+        }
+        // Nothing around it is blocked, so only it can be.
+        let is = |(_, one): &Place| *one == (about.dev(), about.ino());
+        let is_blocked = self.blocked.iter().chain(&self.own).any(is);
+        (!is_blocked).then_some(about)
+    }
+
     /// The file that a key is for, if it's for a single one.
     fn single(&self, area: Area) -> Option<PathBuf> {
         let Area::Link(key) = area else {
@@ -351,8 +397,9 @@ impl Places<'_> {
     /// Whether something in a folder is blocked. If that went elsewhere, it no longer would be.
     pub fn has_blocked(&self, folder: &Path) -> bool {
         let folder = id(folder);
-        let mut all = self.blocked.iter().chain(&self.own);
-        all.any(|(place, _)| place.ancestors().any(|one| id(one) == folder))
+        let all = self.blocked.iter().chain(&self.own);
+        let mut all = all.filter_map(|(place, _)| place.canonicalize().ok());
+        all.any(|place| place.ancestors().any(|one| id(one) == folder))
     }
 
     /// Whether this is Starfen's own folder, or in there.
@@ -420,15 +467,13 @@ impl Working {
     pub fn places(&self) -> Places<'_> {
         let own = self.agents.iter().filter(|agent| !agent.is_program());
         let own = own.flat_map(|agent| agent.secrets());
-        let real = |place: PathBuf| {
-            let place = place.canonicalize().ok()?;
-            let id = id(&place)?;
-            Some((place, id))
-        };
+        // Every request for a file begins with this, so it only looks what they are. Finding out
+        // where they really are takes much longer.
+        let there = |place: PathBuf| id(&place).map(|id| (place, id));
         Places {
             working: self,
-            blocked: own.chain(self.blocked()).filter_map(real).collect(),
-            own: real(self.home.clone()),
+            blocked: own.chain(self.blocked()).filter_map(there).collect(),
+            own: there(self.home.clone()),
             only: None,
         }
     }
@@ -444,8 +489,8 @@ impl Working {
         })
     }
 
-    /// The folders around this one where agents work. It can be one of them itself.
-    fn work_around(&self, folder: &Path) -> Result<Vec<PathBuf>> {
+    /// All conversations with agents that are there.
+    pub(super) fn all_work(&self) -> Result<Vec<Conversation>> {
         let all = Page {
             limit: 100_000,
             after: None,
@@ -453,22 +498,38 @@ impl Working {
         };
         let here: Vec<_> = self.agents().iter().map(|about| about.id).collect();
         let all = self.store.conversations(&all)?.map(|all| all.data);
-        let all = all.into_iter().flatten().filter(|one| {
+        let mut all = all.unwrap_or_default();
+        all.retain(|one| {
             let agent = one.metadata.get("agent");
             agent.is_some_and(|id| here.contains(&id))
         });
-        let work = all.flat_map(|one| self.folders_of(&one));
-        Ok(work.filter(|one| folder.starts_with(one)).collect())
+        Ok(all)
     }
 
-    /// The folders that the agent of a conversation may use, without links in their paths.
-    fn folders_of(&self, conversation: &Conversation) -> Vec<PathBuf> {
-        let metadata = &conversation.metadata;
-        let own = || self.workspaces_folder().join(&conversation.id);
-        let workspace = metadata.get("workspace").map_or_else(own, expand);
-        let folders = metadata.get("folders").unwrap_or_default().lines();
-        let folders = iter::once(workspace).chain(folders.map(expand));
-        folders.filter_map(|one| one.canonicalize().ok()).collect()
+    /// The folders around this one where agents work. It can be one of them itself.
+    fn work_around(&self, folder: &Path) -> Result<Vec<PathBuf>> {
+        let all = self.all_work()?;
+        // Finding out where a folder really is takes long. Many conversations share one, and those
+        // with one of their own can't be around this folder, unless it's in there, or that's a link.
+        let own = self.workspaces.folder().to_owned();
+        let entries = fs::read_dir(&own).into_iter().flatten().flatten();
+        let links = entries.filter(|one| one.file_type().is_ok_and(|kind| kind.is_symlink()));
+        let links: HashSet<_> = links.map(|one| one.file_name()).collect();
+        let real = own.canonicalize().ok();
+        let inside = real.and_then(|own| folder.strip_prefix(own).ok()?.components().next());
+        let may_be_around = |one: &PathBuf| {
+            let name = one.file_name().filter(|_| one.parent() == Some(&own));
+            name.is_none_or(|name| {
+                let is_it = inside.is_some_and(|one| one.as_os_str().eq_ignore_ascii_case(name));
+                is_it || links.contains(name)
+            })
+        };
+        let mut work = HashSet::new();
+        for one in all {
+            work.extend(folders_of(&one, &own).filter(may_be_around));
+        }
+        let real = work.iter().filter_map(|one| one.canonicalize().ok());
+        Ok(real.filter(|one| folder.starts_with(one)).collect())
     }
 
     /// Whether a file has instructions that an agent always keeps in mind.

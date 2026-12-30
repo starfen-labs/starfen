@@ -56,7 +56,7 @@ impl Device {
     }
 
     /// A proof that this request is its own. Each one is good once.
-    fn prove(&self, method: &str, url: &str, key: Option<&str>) -> String {
+    pub fn prove(&self, method: &str, url: &str, key: Option<&str>) -> String {
         static COUNT: AtomicU64 = AtomicU64::new(0);
         let point = self.pair.public_key().as_ref();
         let (x, y) = (BASE64.encode(&point[1..33]), BASE64.encode(&point[33..]));
@@ -236,12 +236,15 @@ async fn nothing_answers_without_a_key() {
     let near = format!("{}{last}", &server.key[..server.key.len() - 1]);
     let made_up = format!("sfk_{}_{}", "0".repeat(12), "0".repeat(52));
     let old = format!("sf-{}", "0f".repeat(32));
-    for key in ["", "sf-test", &near, &made_up, &server.key[..40]] {
+    for (nth, key) in ["", "sf-test", &near, &made_up, &server.key[..40]]
+        .into_iter()
+        .enumerate()
+    {
         let answer = with_key(&server, key).await;
         assert_eq!(
             refused(&answer),
             (StatusCode::UNAUTHORIZED, "invalid_api_key"),
-            "{key}"
+            "wrong key {nth}"
         );
         let asks = answer.1["www-authenticate"].to_str().unwrap();
         assert_eq!(asks, r#"DPoP error="invalid_token", algs="ES256""#);
@@ -463,12 +466,13 @@ async fn a_new_device_pairs_and_then_proves_itself_each_time() {
     );
     assert!(got["claim"].as_str().unwrap().starts_with("sfc_"));
 
-    // Whoever allows it sees what asks, from where, and the same number.
+    // Whoever allows it sees what asks, from where, that its key will be bound to its key pair,
+    // and the same number.
     let (_, asked) = server
         .owner("GET", &format!("{path}?wait=20"), &[], None)
         .await;
     assert_eq!(asked["status"], "claimed");
-    let device = json!({ "name": "My iPhone", "platform": "iOS", "from": PHONE });
+    let device = json!({ "name": "My iPhone", "platform": "iOS", "from": PHONE, "bound": true });
     assert_eq!(
         (&asked["device"], &asked["check"]),
         (&device, &json!(check))
@@ -1231,20 +1235,19 @@ async fn starfen_keeps_the_forward_that_brings_devices_to_it() {
     let server = Server::start();
     let route = server.dir.path().join("route");
     let turn = async |patch: Value| server.owner("POST", "/v1/machine", &[], Some(patch)).await;
-    let off = json!({ "on": false, "address": null, "problem": null });
+    let off = json!({ "on": false, "address": null, "problem": null, "fix": null });
     let (_, machine) = server.get("/v1/machine").await;
     assert_eq!(machine["tailscale"], off);
 
-    // Without Tailscale on this computer, it says so, and nothing else in the request counts.
-    let (status, body) = turn(json!({ "tailscale": { "on": true }, "at_once": 2 })).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    assert_eq!(body["error"]["param"], "tailscale");
-    assert!(message(&body).contains("isn't installed"), "{body}");
-    let (_, machine) = server.get("/v1/machine").await;
-    assert_eq!(
-        (&machine["tailscale"], &machine["at_once"]),
-        (&off, &json!(3))
-    );
+    // Without Tailscale on this computer, what the owner wants is kept, and it says what's
+    // missing and what would help.
+    let (status, machine) = turn(json!({ "tailscale": { "on": true } })).await;
+    assert_eq!(status, StatusCode::OK, "{machine}");
+    let missing = "Tailscale isn't on this computer yet.";
+    let wanted = json!({ "on": true, "address": null, "problem": missing, "fix": "get" });
+    assert_eq!(machine["tailscale"], wanted);
+    let (_, machine) = turn(json!({ "tailscale": { "on": false } })).await;
+    assert_eq!(machine["tailscale"], off);
 
     tailscale_in(server.dir.path());
     // Nor does Tailscale change if something else in the request is wrong.
@@ -1262,7 +1265,7 @@ async fn starfen_keeps_the_forward_that_brings_devices_to_it() {
     // With it, the forward leads to where the server listens.
     let (status, machine) = turn(json!({ "tailscale": { "on": true }, "at_once": 2 })).await;
     assert_eq!(status, StatusCode::OK, "{machine}");
-    let on = json!({ "on": true, "address": there(), "problem": null });
+    let on = json!({ "on": true, "address": there(), "problem": null, "fix": null });
     assert_eq!(
         (&machine["tailscale"], &machine["at_once"]),
         (&on, &json!(2))

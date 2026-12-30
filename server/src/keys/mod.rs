@@ -12,6 +12,7 @@ pub use scope::{Beyond, Scopes};
 
 use std::{
     collections::HashMap,
+    net::{Ipv4Addr, SocketAddrV4},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
@@ -111,6 +112,8 @@ pub struct Sent<'a> {
     /// The network address it came from, as far as a proxy told. Everything on this computer
     /// is one place.
     pub place: &'a str,
+    /// It came from the local network, over plain HTTP.
+    pub plain: bool,
 }
 
 /// Why someone isn't let in.
@@ -123,6 +126,8 @@ pub enum Refusal {
     OldKey,
     /// The proof of the device is missing or wrong, and this is what's wrong with it.
     Proof(&'static str),
+    /// The key is good, but not the way it came: it only counts the way it was paired.
+    Way(&'static str),
     /// Never given, used already, too old, or meant for another address. Nobody is told which.
     WrongCode,
     /// The owner said no.
@@ -225,8 +230,13 @@ impl Keys {
                 }
             });
         };
-        // From here on the key is right, so nothing is being guessed: what's wrong with a proof is
-        // told as it is, and doesn't count. Only the device itself can make a good one.
+        // From here on the key is right, so nothing is being guessed, and what's wrong is told as
+        // it is. A key goes the way it was paired: what the local network could read stays there.
+        let is_near = key.address.as_deref().is_some_and(is_plain);
+        if is_near != shown.sent.plain {
+            return Err(Refusal::Way(if is_near { NEAR_ONLY } else { NEVER_NEAR }));
+        }
+        // Only the device itself can make a good proof.
         if let Some(thumbprint) = &key.thumbprint {
             let Some(proof) = shown.proof else {
                 let flaw =
@@ -439,13 +449,13 @@ impl Keys {
         if let Some(wait) = state.wrong_codes.wait(sent.place, now) {
             return Err(Refusal::Wait(wait));
         }
-        let thumbprint = told.thumbprint.clone();
-        let used = state.use_new_proof(told, now);
-        used.map_err(Refusal::Proof)?;
+        let thumbprint = told.as_ref().map(|told| told.thumbprint.clone());
+        let used = told.map(|told| state.use_new_proof(told, now));
+        used.transpose().map_err(Refusal::Proof)?;
         let device = Device {
             name: &tidy(name, NAME).unwrap_or_else(|| "A device".into()),
             platform: &tidy(platform, PLATFORM).unwrap_or_else(|| "unknown".into()),
-            thumbprint: &thumbprint,
+            thumbprint: thumbprint.as_deref(),
             source: (sent.place != LOCAL).then_some(sent.place),
         };
         let code = code::read_code(code);
@@ -500,12 +510,12 @@ impl Keys {
         let now = now();
         self.may_try(sent.place, now)?;
         let told = prove(sent, proof, now)?;
-        let thumbprint = told.thumbprint.clone();
-        let used = self.state().use_new_proof(told, now);
-        used.map_err(Refusal::Proof)?;
+        let thumbprint = told.as_ref().map(|told| told.thumbprint.clone());
+        let used = told.map(|told| self.state().use_new_proof(told, now));
+        used.transpose().map_err(Refusal::Proof)?;
         let look = async {
             loop {
-                match self.fetch(sent, claim, &thumbprint)? {
+                match self.fetch(sent, claim, thumbprint.as_deref())? {
                     Some(made) => return Ok(Some(made)),
                     None => drop(moved.changed().await),
                 }
@@ -531,7 +541,7 @@ impl Keys {
         &self,
         sent: Sent,
         claim: &str,
-        thumbprint: &str,
+        thumbprint: Option<&str>,
     ) -> Result<Option<(Key, String)>, Refusal> {
         let (mut state, now) = (self.state(), now());
         let pairing = match state.pairings.collect(claim, thumbprint, now) {
@@ -549,7 +559,7 @@ impl Keys {
         let new = New {
             name: asking.name,
             platform: asking.platform,
-            thumbprint: Some(asking.thumbprint),
+            thumbprint: asking.thumbprint,
             address: Some(pairing.address),
             source: asking.source,
             added_by: by,
@@ -597,11 +607,15 @@ impl Keys {
         if address == self.here {
             return Ok(address.to_owned());
         }
+        if is_plain(address) {
+            return Ok(address.strip_suffix(":80").unwrap_or(address).to_owned());
+        }
         let here = &self.here;
         let Some(host) = address.strip_prefix("https://") else {
             let message = format!(
-                "Other devices reach Starfen over HTTPS only, so their address begins with \
-                 'https://'. On this computer, it's {here}."
+                "Other devices reach Starfen over HTTPS, so their address begins with 'https://', \
+                 or at this computer's own address on a local network. On this computer, it's \
+                 {here}."
             );
             return Err(Invalid::new("address", message));
         };
@@ -628,11 +642,14 @@ impl Keys {
         Ok(format!("https://{host}"))
     }
 
-    /// Where the newest device came through, if not on this computer.
+    /// Where the newest device came through, if not on this computer. The local network isn't
+    /// offered by this: it's only good while the owner lets it in, and whoever asks knows that.
     fn last_address(&self) -> Result<Option<String>> {
         let keys = self.store.keys()?;
         let mut addresses = keys.iter().rev().filter_map(|key| key.address.as_ref());
-        Ok(addresses.find(|address| **address != self.here).cloned())
+        Ok(addresses
+            .find(|address| **address != self.here && !is_plain(address))
+            .cloned())
     }
 
     /// Now and then, let go of keys that nobody used for too long, and of old proofs.
@@ -666,6 +683,23 @@ impl Keys {
 /// What everything on the server's own computer counts as, when wrong tries are counted.
 pub const LOCAL: &str = "this computer";
 
+const NEVER_NEAR: &str = "This key was paired over HTTPS, so it doesn't count on the local \
+                          network. Pair this device again at the address it uses here.";
+const NEAR_ONLY: &str = "This key was paired on the local network, and only counts there.";
+
+/// Whether devices come through this address unencrypted, on a local network: `http://` and a
+/// private address, such as `http://192.168.1.23:7827`.
+pub fn is_plain(address: &str) -> bool {
+    let Some(host) = address.strip_prefix("http://") else {
+        return false;
+    };
+    let own = match host.parse::<SocketAddrV4>() {
+        Ok(own) => (own.port() > 0).then(|| *own.ip()),
+        Err(_) => host.parse::<Ipv4Addr>().ok(),
+    };
+    own.is_some_and(|own| own.is_private())
+}
+
 /// What goes into a new key.
 struct New {
     name: String,
@@ -682,10 +716,13 @@ fn new_scopes(key: &Key) -> String {
     key.scopes.join(" ")
 }
 
-/// What a device without a key signed. This only looks at the proof itself: whether it was used
-/// before is for [`State::use_new_proof`].
-fn prove(sent: Sent, proof: Option<&str>, now: i64) -> Result<proof::Proof, Refusal> {
+/// What a device without a key signed, whether or not it was used before. `None` for a browser
+/// on the local network, which can't keep a key pair there: its key will work by itself.
+fn prove(sent: Sent, proof: Option<&str>, now: i64) -> Result<Option<proof::Proof>, Refusal> {
     let Some(proof) = proof else {
+        if sent.plain {
+            return Ok(None);
+        }
         let flaw = "A device proves itself with its own key pair, in the 'DPoP' header.";
         return Err(Refusal::Proof(flaw));
     };
@@ -694,7 +731,9 @@ fn prove(sent: Sent, proof: Option<&str>, now: i64) -> Result<proof::Proof, Refu
         url: sent.url,
         key: None,
     };
-    proof::check(proof, &asked, now).map_err(Refusal::Proof)
+    proof::check(proof, &asked, now)
+        .map(Some)
+        .map_err(Refusal::Proof)
 }
 
 impl State {
@@ -771,8 +810,24 @@ mod tests {
     }
 
     fn sent<'a>(method: &'a str, url: &'a str, place: &'a str) -> Sent<'a> {
-        Sent { method, url, place }
+        Sent {
+            method,
+            url,
+            place,
+            plain: false,
+        }
     }
+
+    /// The same from the local network, where this computer is at [`NEAR`].
+    fn near<'a>(method: &'a str, url: &'a str, place: &'a str) -> Sent<'a> {
+        Sent {
+            plain: true,
+            ..sent(method, url, place)
+        }
+    }
+
+    const NEAR: &str = "http://192.168.1.23:7827";
+    const TABLET: &str = "192.168.1.40";
 
     /// Whoever has this key, or the owner. Either may do everything.
     fn who(key: Option<&str>) -> Caller {
@@ -918,10 +973,10 @@ mod tests {
         ));
         let (_, other) = code::new_key();
         let same_name = format!("{}{}", &shown[..17], &other[17..]);
-        for wrong in ["", "sf-test", &other, &same_name] {
+        for (nth, wrong) in ["", "sf-test", &other, &same_name].into_iter().enumerate() {
             assert!(
                 matches!(check(&keys, None, wrong, &url, now), Err(Refusal::WrongKey)),
-                "{wrong}"
+                "wrong key {nth}"
             );
         }
         // The token from before is no guess. A client that still has it can send it as often as
@@ -1212,6 +1267,114 @@ mod tests {
         assert!(claim(&offer.code, "100.64.0.8").is_ok());
     }
 
+    /// Pair a device on the local network, with the owner allowing it. Without a key pair of its
+    /// own, it's a browser there.
+    async fn pair_near(keys: &Keys, device: Option<&Device>) -> (Key, String) {
+        let offer = keys.offer(Some(NEAR), HERE, &who(None), false, None);
+        let offer = offer.unwrap();
+        let (claim_at, key_at) = (
+            format!("{NEAR}/v1/pairings/claim"),
+            format!("{NEAR}/v1/pairings/claim/key"),
+        );
+        let proof = |at: &str| device.map(|device| device.prove("POST", at, None, now()));
+        let claim = keys.claim(
+            near("POST", &claim_at, TABLET),
+            NEAR,
+            proof(&claim_at).as_deref(),
+            &offer.code,
+            "Tablet",
+            "browser",
+        );
+        let claim = claim.unwrap();
+        assert!(keys.allow(&offer.pairing.id, &who(None)).unwrap().is_some());
+        let proof = proof(&key_at);
+        let got = keys.collect(
+            near("POST", &key_at, TABLET),
+            proof.as_deref(),
+            &claim.claim,
+            0,
+        );
+        got.await.unwrap().unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_key_only_counts_the_way_it_was_paired() {
+        let (keys, _dir) = open();
+        let ask = |key: &str, proof: Option<&str>, sent: Sent| {
+            let shown = Shown {
+                key: Some(key),
+                proof,
+                sent,
+            };
+            keys.check(&shown).map(|caller| caller.key.unwrap())
+        };
+        let (far, near_at) = (
+            format!("{}/v1/models", there()),
+            format!("{NEAR}/v1/models"),
+        );
+
+        // Paired over HTTPS: it never starts to cross the local network, even with a good proof.
+        let phone = Device::new();
+        let (key, shown) = pair(&keys, &phone, there(), None).await;
+        let proof = phone.prove("GET", &near_at, Some(&shown), now());
+        let refused = ask(&shown, Some(&proof), near("GET", &near_at, TABLET));
+        assert!(matches!(refused, Err(Refusal::Way(_))), "{refused:?}");
+        let proof = phone.prove("GET", &far, Some(&shown), now());
+        assert_eq!(
+            ask(&shown, Some(&proof), sent("GET", &far, PHONE)).unwrap(),
+            key.id
+        );
+
+        // Paired there by an app, which keeps a key pair to itself: only there, and with a proof.
+        let app = Device::new();
+        let (key, shown) = pair_near(&keys, Some(&app)).await;
+        assert_eq!(key.address.as_deref(), Some(NEAR));
+        assert_eq!(key.thumbprint, Some(app.thumbprint()));
+        let proof = app.prove("GET", &near_at, Some(&shown), now());
+        assert_eq!(
+            ask(&shown, Some(&proof), near("GET", &near_at, TABLET)).unwrap(),
+            key.id
+        );
+        let unproven = ask(&shown, None, near("GET", &near_at, TABLET));
+        assert!(matches!(unproven, Err(Refusal::Proof(_))), "{unproven:?}");
+        let proof = app.prove("GET", &far, Some(&shown), now());
+        let refused = ask(&shown, Some(&proof), sent("GET", &far, PHONE));
+        assert!(matches!(refused, Err(Refusal::Way(_))), "{refused:?}");
+
+        // Paired there by a browser, which can't keep one: its key works by itself, and only there.
+        let (key, shown) = pair_near(&keys, None).await;
+        assert_eq!(
+            (key.address.as_deref(), &key.thumbprint),
+            (Some(NEAR), &None)
+        );
+        assert_eq!(
+            ask(&shown, None, near("GET", &near_at, TABLET)).unwrap(),
+            key.id
+        );
+        for elsewhere in [sent("GET", &far, PHONE), sent("GET", HERE, LOCAL)] {
+            let refused = ask(&shown, None, elsewhere);
+            assert!(matches!(refused, Err(Refusal::Way(_))), "{refused:?}");
+        }
+        // The local network isn't where the next device is sent by itself.
+        let offer = keys.offer(None, HERE, &who(None), false, None).unwrap();
+        assert_eq!(offer.pairing.address, there());
+
+        // Everywhere else, a device without a key pair still gets no key.
+        let offer = keys
+            .offer(Some(there()), HERE, &who(None), false, None)
+            .unwrap();
+        let claim_at = format!("{}/v1/pairings/claim", there());
+        let unproven = keys.claim(
+            sent("POST", &claim_at, PHONE),
+            there(),
+            None,
+            &offer.code,
+            "Tablet",
+            "browser",
+        );
+        assert!(matches!(unproven, Err(Refusal::Proof(_))));
+    }
+
     #[tokio::test]
     async fn only_addresses_that_can_be_trusted_are_taken() {
         let (keys, _dir) = open();
@@ -1236,7 +1399,15 @@ mod tests {
             scenario().fill("https://{owner.mac}:8443")
         );
         assert_eq!(address(HERE).unwrap(), HERE);
+        // This computer's own address on a local network, which nothing encrypts.
+        assert_eq!(address(&format!("{NEAR}/")).unwrap(), NEAR);
+        assert_eq!(address("http://10.0.0.5:80").unwrap(), "http://10.0.0.5");
         for wrong in [
+            "http://203.0.113.9:7827",
+            "http://100.64.0.7:7827",
+            "http://192.168.1.23:7827/starfen",
+            "http://192.168.1.23:0",
+            "http://192.168.1:7827",
             scenario().fill("http://{owner.mac}").as_str(),
             &scenario()["owner.mac"],
             "https://",

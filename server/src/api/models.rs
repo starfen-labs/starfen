@@ -30,10 +30,32 @@ pub struct Details {
     /// What to add, because it takes longer to find out. OpenAI's SDKs write it as a list.
     #[serde(alias = "include[]")]
     include: Option<String>,
+    /// The time that a calendar shows, in Unix time: from here, and until before that.
+    from: Option<i64>,
+    to: Option<i64>,
     /// The client shows a notification when the Personal Agent speaks up. While one does that, the
     /// computer itself shows none.
     #[serde(default)]
     notifies: bool,
+}
+
+impl Details {
+    /// The longest time that a calendar can ask for at once, in seconds.
+    const LONGEST: i64 = 100 * 24 * 60 * 60;
+
+    /// The time that it shows, if the client has a calendar.
+    fn period(&self) -> Result<Option<(i64, i64)>, Invalid> {
+        match (self.from, self.to) {
+            (None, None) => Ok(None),
+            (Some(from), Some(to)) if (1..=Self::LONGEST).contains(&to.saturating_sub(from)) => {
+                Ok(Some((from, to)))
+            }
+            _ => {
+                let message = "This goes together with 'to', which comes later, by up to 100 days.";
+                Err(Invalid::new("from", message))
+            }
+        }
+    }
 }
 
 /// The agents this computer has.
@@ -42,8 +64,8 @@ pub async fn list(State(working): State<Arc<Working>>) -> Json<Value> {
     Json(json!({ "object": "list", "data": models }))
 }
 
-/// Also says where it worked before, its sessions in a `workspace`, and with `include=models` its
-/// models and how much each can think. The Personal Agent also has all that the user can change.
+/// Also says where it worked before, or its sessions in a `workspace`, or what `include` asks for. The
+/// Personal Agent has all that the user can change, and when it wakes up between `from` and `to`.
 pub async fn retrieve(
     State(working): State<Arc<Working>>,
     State(personal): State<Arc<Personal>>,
@@ -64,17 +86,24 @@ pub async fn retrieve(
             let language = headers.get(ACCEPT_LANGUAGE).and_then(|it| it.to_str().ok());
             personal.is_seen(language, query.notifies);
         }
-        return Ok(Json(with(model, personal.view()?)));
+        let mut shown = personal.view()?;
+        if let Some((from, to)) = query.period()? {
+            for (id, times) in personal.times(from, to)? {
+                shown["automations"][id]["times"] = json!(times);
+            }
+        }
+        return Ok(Json(with(model, shown)));
     }
     match (query.include.as_deref(), query.workspace) {
         (Some("models"), _) => model["models"] = json!(working.models(&id).await?),
+        (Some("quota"), _) => model["quota"] = json!(working.quota(&id).await?),
         (Some(_), _) => {
-            let message = "The only thing to include is 'models'.";
+            let message = "What to include is either 'models' or 'quota'.";
             return Err(Invalid::new("include", message).into());
         }
         (None, None) => model["workspaces"] = json!(working.workspaces(&id).await),
         (None, Some(folder)) => {
-            model["sessions"] = json!(working.sessions_in(&id, &folder).await);
+            model["sessions"] = json!(working.sessions_in(&id, &folder).await?);
         }
     }
     Ok(Json(model))

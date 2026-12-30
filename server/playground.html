@@ -381,6 +381,8 @@ button.knob:hover, .knob[aria-expanded="true"] { background: rgb(255 255 255 / .
 .wave i:nth-child(2) { animation-delay: -.36s } .wave i:nth-child(3) { animation-delay: -.68s } .wave i:nth-child(4) { animation-delay: -.16s }
 .wave[data-kind="thinking"] i { background: linear-gradient(var(--pink), var(--violet)); animation-duration: 1.9s }
 @keyframes wave { 0%, 100% { scale: 1 .28 } 50% { scale: 1 1 } }
+.there > .clip { animation: none; background: none; color: rgb(246 248 255 / .9) } .there:last-child { padding-bottom: 15px }
+.island[data-there] :is(.entry, .knobs, .attached) { display: none }
 .doing time { font: 600 13px var(--rounded); font-variant-numeric: tabular-nums; color: rgb(246 248 255 / .66) }
 .pill { padding: 7px 15px 8px; border-radius: 16px; font-size: 13.5px; font-weight: 600; line-height: 1.3; background: rgb(255 255 255 / .16); transition: scale var(--bouncy), background .2s }
 .pill:hover { background: rgb(255 255 255 / .26) }
@@ -465,6 +467,8 @@ button.knob:hover, .knob[aria-expanded="true"] { background: rgb(255 255 255 / .
 @keyframes drift { 50% { rotate: 50deg; scale: 1.05 } }
 .self[data-status="working"]::before { animation: turn 1.7s linear infinite }
 .self[data-status="new"]::before { filter: saturate(.55) }
+.self[data-drawn]::before { opacity: .22 } .self[data-drawn] img { width: 100%; height: 100%; animation: arrive .35s ease-out }
+@keyframes arrive { from { opacity: 0; scale: .86 } }
 .self[data-news]::after { content: ""; position: absolute; right: -1px; top: -1px; width: 13px; height: 13px; border-radius: 50%; background: var(--green); border: 2.5px solid #05060A }
 .home { display: grid; grid-template-columns: 44px minmax(0, 1fr); column-gap: 12px; align-items: center; margin: 0 2px 11px; padding: 9px 14px 10px 9px; border-radius: 27px; transition: background .2s, scale var(--bouncy) }
 .home:hover { background: var(--fill) } .home:active { scale: .97 }
@@ -479,6 +483,7 @@ button.knob:hover, .knob[aria-expanded="true"] { background: rgb(255 255 255 / .
 svg.logo { width: 20px; height: 20px; fill: currentColor; stroke: none }
 .first > .problem { width: fit-content; margin-bottom: 18px }
 .first .fine { margin: 18px 0 0; font-size: 13.5px; color: var(--fg-3) }
+.choose { display: grid; gap: 11px } .choose label { display: flex; gap: 11px; cursor: pointer } .choose input { flex: none; width: 17px; height: 17px; margin-top: 1px; accent-color: #12B873 } .choose b { display: block; font-size: 14px; font-weight: 600; line-height: 1.35 } .choose small { display: block; font-size: 12.5px; line-height: 1.4; color: var(--fg-3) } .choose + .hint { margin-top: 11px } .first .fine + .choose { margin-top: 14px }
 .place { display: grid; gap: 8px; width: min(440px, 100%); margin-top: 14px }
 .place input { width: 100%; padding: 10px 15px 11px; border-radius: 15px; font-size: 14px; background: var(--raised-more); box-shadow: inset 0 0 0 1px var(--edge) }
 .services { margin-bottom: 12px } .services div { flex: 1; min-width: 0 } .services b { display: block; font-size: 14px; font-weight: 600 } .services small { display: block; font-size: 12.5px; line-height: 1.35; color: var(--fg-3); overflow-wrap: anywhere; white-space: pre-line } .services .peek { align-self: flex-start }
@@ -576,8 +581,8 @@ svg.logo { width: 20px; height: 20px; fill: currentColor; stroke: none }
 .sheet form, .sheet fieldset { display: grid; gap: 18px; min-width: 0; margin: 0; padding: 0; border: 0 } .sheet form { padding: 22px }
 .sheet header { display: flex; align-items: center; gap: 14px } .sheet header .self { --at: 42px }
 .sheet h2 { flex: 1; font-size: 26px; font-weight: 700; line-height: 1.1; letter-spacing: -.035em } .sheet .toggle { border-radius: 50%; background: var(--fill) } .sheet .toggle:hover { background: var(--raised-more) }
-.sheet p, .field > div, .check { padding: 0 6px; font-size: 13.5px; color: var(--fg-3) } .sheet p { text-wrap: pretty }
-.field, .check, .sheet p, .sheet .problem { animation: appear .4s cubic-bezier(.2, .9, .3, 1) backwards }
+.sheet p, .field > div { padding: 0 6px; font-size: 13.5px; color: var(--fg-3) } .sheet p { text-wrap: pretty }
+.field, .sheet p, .sheet .problem { animation: appear .4s cubic-bezier(.2, .9, .3, 1) backwards }
 .tray { position: relative; display: grid; grid-template-columns: repeat(var(--across, 3), 1fr); padding: 4px; border-radius: 25px; background: var(--fill) }
 .tray::before { content: ""; position: absolute; left: 4px; top: 4px; width: calc((100% - 8px) / var(--across, 3)); height: calc((100% - 8px) / var(--down, 2)); border-radius: 21px; background: var(--raised-more); box-shadow: inset 0 1.5px 0 -.5px var(--rim), inset 0 0 0 1px var(--edge), 0 14px 24px -14px rgb(73 100 242 / .8); translate: calc(var(--x) * 100%) calc(var(--y) * 100%); transition: translate var(--bouncy), opacity .25s, scale var(--bouncy) } .tray[data-none]::before { opacity: 0; scale: .8 }
 .tray label { position: relative; display: grid; place-items: center; height: 50px; text-align: center; line-height: 1.2; border-radius: 21px; font-weight: 600; letter-spacing: -.015em; color: var(--fg-2); transition: color .25s, scale var(--bouncy) } .tray label:is(:hover, :has(:checked)) { color: var(--fg) } .tray label:active { scale: .95 }
@@ -588,7 +593,6 @@ svg.logo { width: 20px; height: 20px; fill: currentColor; stroke: none }
 /* On a phone, anything smaller than 16px makes the page jump closer. */
 .field :is(input, textarea) { width: 100%; padding: 14px 17px 15px; border-radius: 20px; font-size: 16px; line-height: 1.35; resize: none; background: var(--fill); box-shadow: inset 0 0 0 1px var(--line); transition: box-shadow .2s, opacity .2s } .field textarea { font: 14px/1.5 var(--mono) }
 .field :is(input, textarea):focus { outline: 0; box-shadow: inset 0 0 0 2px var(--text-glacier), 0 0 0 5px color-mix(in srgb, var(--glacier) 22%, transparent) } .field ::placeholder { color: var(--fg-3) }
-.check { display: flex; align-items: center; gap: 10px; color: var(--fg-2) } .check input { width: 18px; height: 18px; accent-color: #12B873 }
 .sheet fieldset:disabled > * { opacity: .6 } .sheet .problem { padding: 13px 17px 14px; font-size: 14px; line-height: 1.4 } .sheet .problem .icon { margin-top: 1px }
 /* Its button lights up once there's enough. Then the light goes around it until there's an answer. */
 .go { display: flex; align-items: center; justify-content: center; gap: 9px; height: 56px; border: 2.5px solid transparent; border-radius: 28px; font-size: 16.5px; font-weight: 650; letter-spacing: -.015em; color: #05060A; background: var(--green) border-box; transition: scale var(--bouncy), background-color .3s, color .3s }
@@ -681,7 +685,7 @@ svg.logo { width: 20px; height: 20px; fill: currentColor; stroke: none }
   <linearGradient id="folder" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#49EAF2"/><stop offset=".55" stop-color="#9283FF"/><stop offset="1" stop-color="#FF7FC0"/></linearGradient>
 </svg>
 
-<p class="banner" role="note">Test page. The Starfen app is on its way.</p>
+<p class="banner" role="note" id="banner">Test page. The Starfen app is on its way.</p>
 
 <div class="app" id="app" data-at="start">
   <nav class="windows glass" aria-label="Windows">
@@ -844,9 +848,13 @@ const kept = (mode, act) => new Promise((done, fail) => {
   };
 });
 let device; // { pair, jwk, key }: the key is missing until someone lets this device in.
+/* On the local network nothing encrypts this page, and there a browser keeps no key pair: it has no `crypto.subtle`.
+   The key it gets works by itself, and the server takes it on that network only. */
+const isBound = !!crypto.subtle;
 async function wake() {
   device = await kept("readonly", (store) => store.get("this"));
   if (device) return;
+  if (!isBound) return void (device = {});
   const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
   const { kty, crv, x, y } = await crypto.subtle.exportKey("jwk", pair.publicKey);
   const fresh = { pair, jwk: { kty, crv, x, y } };
@@ -865,10 +873,14 @@ async function prove(method, url, key) {
   const text = `${b64(bytesOf(JSON.stringify({ typ: "dpop+jwt", alg: "ES256", jwk: device.jwk })))}.${b64(bytesOf(JSON.stringify(said)))}`;
   return `${text}.${b64(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, device.pair.privateKey, bytesOf(text)))}`;
 }
+/** What lets a request in: the key, with a proof from this device if it keeps a key pair. */
+const shown = async (method, url, key) => isBound
+  ? { dpop: await prove(method, url, key), ...(key && { authorization: `DPoP ${key}` }) }
+  : key ? { authorization: `Bearer ${key}` } : {};
 /** Ask the server as this device. `bare` leaves the key out, for a device that's about to get one. */
 async function ask(url, { bare, ...options } = {}, isAgain) {
   const key = !bare && device.key;
-  const headers = { ...options.headers, dpop: await prove(options.method ?? "GET", url, key), ...(key && { authorization: `DPoP ${key}` }) };
+  const headers = { ...options.headers, ...(await shown(options.method ?? "GET", url, key)) };
   const answer = await fetch(url, { ...options, headers });
   // If this device's clock is off, the proof was too. The server's answer says what time it is, so the next one is right.
   const told = Date.parse(answer.headers.get("date"));
@@ -987,8 +999,11 @@ const app = {
   agents: [],         // those on this computer: what people call them, what they may do, and where they worked before
   who: localStorage.getItem("agent"), // the one that gets the next window
   personal: null,     // the Personal Agent: what it planned, and everything the user decides about it
+  look: null,         // how it drew itself for one of the user's apps, which left that in `/v1/states` for the others
   providers: [],      // where its models come from
   services: [],       // what the user connected for it
+  skills: [],         // what it knows how to do
+  away: [],           // the skills that were put away
   computers: [],      // those that agents and the user can use
   images: [],         // what a new one can begin with
   computer: undefined, // the one on screen, or `null` for all of them
@@ -1000,6 +1015,7 @@ const app = {
   wrong: null,        // why something with them didn't work
   heard: undefined,   // the last response of the Personal Agent that the page knows about
   windows: [],        // every conversation with an agent, newest first
+  elsewhere: [],      // what people do with agents outside of Starfen, such as in a terminal, while that's open
   finished: new Set(), // windows where an agent finished while nobody looked
   drafts: new Map(),  // what the user didn't send yet, by window
   queue: new Map(),   // what to do once the agent is ready, by window
@@ -1031,8 +1047,8 @@ const app = {
 const agent = () => app.open?.agent ?? {};
 /** What an agent does in the background. What it only planned for later isn't that. */
 const inBackground = ({ background = [] } = agent()) => background.filter(({ status }) => status !== "scheduled");
-const behindRows = (tasks) => el("ul", { class: "rows" }, tasks.map(({ id, description, status, started_at: since, conversation }) => el("li", { title: description }, light(["queued", "waiting"].includes(status) ? "waiting" : "working"),
-  conversation ? el("button", { type: "button", class: "name", onclick: () => openWork(conversation) }, description) : el("span", { class: "clip" }, description),
+const behindRows = (tasks) => el("ul", { class: "rows" }, tasks.map(({ id, kind, description, status, started_at: since, conversation }) => el("li", { title: description }, light(["queued", "waiting"].includes(status) ? "waiting" : "working"),
+  conversation ? el("button", { type: "button", class: "name", onclick: () => openWork(conversation) }, description) : el("span", { class: "clip" }, kind === "agent" ? `Helper: ${description}` : description),
   status === "waiting" ? el("time", {}, "Needs you") : since && el("time", { "data-since": since }),
   el("button", { type: "button", class: "peek", onclick: ({ currentTarget }) => stopTask(id, currentTarget) }, "Stop"))));
 /** The folder the agent works in. */
@@ -1043,7 +1059,11 @@ const attached = () => app.attached.get(app.open?.id) ?? [];
 const folders = () => [workspace(), ...(agent().folders ?? [])].filter(Boolean);
 /** Where agents worked before. Those of the one that gets the next window come first. */
 const known = () => [...new Set([who(), ...workers()].flatMap((agent) => agent?.workspaces ?? []))];
-const mood = () => (app.asks.length ? "waiting" : isWorking() ? "working" : "idle");
+const mood = () => (isElsewhere() ? (app.open.isOver ? "idle" : agent().status) : app.asks.length ? "waiting" : isWorking() ? "working" : "idle");
+/** Whether it runs in a terminal or another program. One can look on, but what's said there is said there. */
+const isElsewhere = (window = app.open) => window?.object === "session";
+const programOf = ({ agent }) => agent.app ?? "Terminal";
+const pathOf = (id) => `/${id.startsWith("sess_") ? "sessions" : "conversations"}/${id}`;
 const folderOf = ({ metadata }) => (metadata.workspace ? home(metadata.workspace).split("/").pop() : "Its own folder");
 
 /* ---------- Text: a safe bit of Markdown ---------- */
@@ -1195,6 +1215,15 @@ const WORK = {
   stop: ["Stopping", "Stopped", (name) => `stop ${name}`],
 };
 function describe({ type, about = "", paths = [], changes = [] } = {}, tool) {
+  if (isPersonal() && type === "skill" && tool === "remove") {
+    const what = about.replace(/ \(put away\)$/, "");
+    return { shape: "spark", now: "Putting away", then: "Put away", wish: `put away the skill “${what}”`, what };
+  }
+  if (isPersonal() && type === "edit" && tool === "write") {
+    const what = changes[0]?.path.split("/").at(-2) ?? "";
+    const isNew = changes[0]?.type === "create_file";
+    return { shape: "spark", now: "Writing the skill", then: "Wrote the skill", wish: `${isNew ? "write" : "change"} the skill “${what}”`, what };
+  }
   if (isPersonal() && type === "edit") {
     const [path] = [...changes.map(({ path }) => path), ...paths];
     return { shape: "pen", now: "Writing down", then: "Wrote down", wish: "write this down", what: path ? KNOWN[nameIn(path)]?.toLowerCase() ?? place(path) : "" };
@@ -1247,6 +1276,7 @@ function preview({ action: { type, about = "", changes = [] } = {}, arguments: g
   if (type === "execute") return el("pre", {}, `$ ${command(about)}`);
   if (type === "plan" || type === "todo") return prose(about);
   if (type === "access" || (type === "delegate" && isPersonal())) return about && el("pre", {}, about);
+  if (type === "skill" && isPersonal()) return false; // Its name is all there is.
   const input = parse(given);
   return Object.keys(input).length > 0 && el("pre", {}, JSON.stringify(input, null, 2));
 }
@@ -1325,7 +1355,7 @@ function fillSaid(element, content) {
   element.said = textIn({ content });
   element.replaceChildren(...[
     files.length > 0 && el("div", { class: "attached" }, files.map((file) => attachment(file))), element.said,
-    !element.said.startsWith("/") && el("button", { type: "button", class: "again", title: "Go back to before this", "aria-label": "Go back to before this", onclick: () => goBackFrom(element) }, icon("undo")),
+    !element.said.startsWith("/") && !isElsewhere() && el("button", { type: "button", class: "again", title: "Go back to before this", "aria-label": "Go back to before this", onclick: () => goBackFrom(element) }, icon("undo")),
   ].filter(Boolean));
 }
 const textIn = ({ content, summary }) => (content ?? summary ?? []).map((part) => part.text ?? "").filter(Boolean).join("\n");
@@ -1421,7 +1451,7 @@ const views = {
     const [work, isStuck] = [action.conversation, behind?.status === "waiting"];
     const answers = action.type === "ask" ? Object.entries(parse(output).answers ?? {}) : [];
     if (answers.length) Object.assign(about, { then: "You chose", what: answers.map(([, answer]) => answer).join(" · ") });
-    const state = node.isRefused ? "refused" : isTaken || isStuck ? "waiting" : isOn ? "running" : { completed: "done", failed: "failed" }[status] ?? (app.asks.length ? "waiting" : "stopped");
+    const state = node.isRefused ? "refused" : node.isUndecided ? "stopped" : isTaken || isStuck ? "waiting" : isOn ? "running" : { completed: "done", failed: "failed" }[status] ?? (app.asks.length ? "waiting" : "stopped");
     parts.icon.replaceChildren(icon(about.shape));
     parts.name.textContent = isTaken ? "Waits until you’re done:" : isStuck ? "Needs you:" : behind ? (work ? "At work:" : "In the background:") : state === "running" || state === "waiting" ? about.now : about.then;
     parts.what.textContent = about.what;
@@ -1524,8 +1554,19 @@ document.addEventListener("click", ({ target }) => {
   if (target.matches(".block > .copy")) copy(target, target.nextElementSibling.textContent);
   if (target.matches("code[data-file]")) openFile(target.dataset.file);
 });
+/** Put text where Paste takes it from. A page that isn't encrypted has no `navigator.clipboard`, so there it goes the older way. */
+async function toClipboard(text) {
+  if (navigator.clipboard) return navigator.clipboard.writeText(text);
+  const field = document.createElement("textarea");
+  field.value = text;
+  field.style.cssText = "position: fixed; opacity: 0";
+  document.body.append(field);
+  field.select();
+  document.execCommand("copy");
+  field.remove();
+}
 async function copy(button, text) {
-  await navigator.clipboard.writeText(text);
+  await toClipboard(text);
   button.textContent = "Copied";
   setTimeout(() => { button.textContent = "Copy"; }, 1200);
 }
@@ -1656,6 +1697,11 @@ async function send(input) {
   } catch (error) {
     if (!isHere()) return;
     app.isSending = false;
+    if (["conversation_locked", "model_missing", "model_signed_out"].includes(error.code)) {
+      // A command is no answer, so what the agent asked still waits for one. And nothing is kept that nobody can answer.
+      reset(null);
+      await open(id);
+    }
     problem(error.message);
     drawIsland();
   }
@@ -1703,7 +1749,7 @@ async function interject(said) {
 
 /** Send a message. */
 function say(text, files = []) {
-  for (const ask of app.asks) refuse(ask);
+  for (const ask of app.asks) refuse(ask, false);
   if (isPersonal()) interrupt();
   land({ text, files });
   send(messageOf({ text, files }));
@@ -1771,7 +1817,7 @@ function readable(bytes) {
 /** Give files for the next message. The message only says which ones they are. Until they're all there, it waits. */
 async function attach(files, isPasted = false) {
   const id = app.open?.id;
-  if (!id) return;
+  if (!id || isElsewhere()) return;
   app.giving += 1;
   drawIsland();
   for (const file of [...files]) {
@@ -1844,17 +1890,16 @@ async function filesIn({ items }) {
 
 /* ---------- Permission, and questions ---------- */
 
-/** What the agent waits for, one thing at a time. It can ask more than one question at once. */
+/** What the agent waits for, one thing at a time. It can ask more than one question at once.
+    A call to a function of another client's is that client's to answer. */
 const asksIn = (output) => output.flatMap((item) => item.type === "mcp_approval_request" ? item
-  : item.type === "function_call" ? parse(item.arguments).questions.map((question, n) => ({ ...question, type: "question", id: `${item.id}-${n}`, call: item.call_id, computer: item.action?.computer })) : []);
+  : item.type === "function_call" && item.name === "ask_user" ? parse(item.arguments).questions.map((question, n) => ({ ...question, type: "question", id: `${item.id}-${n}`, call: item.call_id, computer: item.action?.computer })) : []);
 
-/** Mark the call that a request is about. */
-function refuse(ask) {
-  if (ask.type === "question") return;
-  const about = ({ type, about = "", paths = [] } = {}) => JSON.stringify([type, command(about), paths]);
-  const node = [...app.nodes.values()].findLast(({ item }) => item.name === ask.name && about(item.action) === about(ask.action));
+/** Mark the call that a request is about. A message is no refusal: then nothing was decided. */
+function refuse(ask, isNo = true) {
+  const node = ask.type !== "question" && app.nodes.get(ask.mcp_call_id);
   if (!node) return;
-  node.isRefused = true;
+  [node.isRefused, node.isUndecided] = [isNo, !isNo];
   node.draw(node);
 }
 function decide(approve, always = false) {
@@ -2022,10 +2067,12 @@ function drawIsland() {
   const now = mood();
   const { metadata } = app.open ?? {};
   $("island").dataset.mood = sky.mood = now;
+  $("island").toggleAttribute("data-there", isElsewhere());
   stage(now);
   const isReady = !isPersonal() || app.personal?.ready;
   input.placeholder = !app.open ? "Find a folder, or type a path like ~/code/my-app"
     : !isReady ? "First, it needs a model to think with"
+    : isElsewhere() ? ""
     : now === "waiting" ? (app.asks[app.answers.length].type === "question" ? "Or write your own answer" : "Or tell it what to do instead")
     : isAside() ? "Ask more on the side"
     : now === "working" ? "Say more. It hears you while it works"
@@ -2071,6 +2118,7 @@ function stage(now) {
   if (app.menu) return setStage("menu", [app.menu, input.value, chosen], menu);
   if (app.back) return setStage("back", app.back.files, backTo);
   if (isAside()) return setStage("aside", app.aside, aside);
+  if (isElsewhere()) return setStage("there", [agent(), app.open.isOver], there);
   if (now === "waiting") {
     const ask = app.asks[app.answers.length];
     return setStage(`ask ${ask.id}`, [...picked, look], ask.computer && one ? handover : ask.type === "question" ? question : request);
@@ -2089,6 +2137,15 @@ function stage(now) {
   $("doing").textContent = isShown && isMine(one) && (!item || waitsForYou(item)) ? "You have it. It waits until you’re done" : about ? `${about.now} ${about.what}` : { message: "Writing", compaction: "Compacting the conversation" }[item?.type] ?? "Thinking";
   tick();
 }
+/** In place of the input, for what runs in a terminal. */
+function there() {
+  const { metadata, isOver } = app.open;
+  const does = isOver ? "Closed in" : { working: "Works in", waiting: "Waits for you in" }[mood()] ?? "Open in";
+  // While it's open there it goes on here in a copy, so that the two don't write over each other.
+  const goOnHere = () => openWith({ ...metadata, ...(!isOver && { fork: "true" }) });
+  return el("div", { class: "doing there" }, light(mood()), el("span", { class: "clip", role: "status" }, `${does} ${programOf(app.open)}`),
+    el("button", { type: "button", class: isOver ? "pill yes" : "pill", onclick: goOnHere }, "Go on here"));
+}
 function setStage(kind, about, make) {
   const isNew = $("stage").dataset.kind !== kind;
   $("stage").dataset.kind = kind;
@@ -2099,7 +2156,7 @@ function request() {
   const ask = app.asks[app.answers.length];
   const { wish, what } = describe(ask.action, ask.name);
   const isWork = isPersonal() && ask.action.type === "delegate";
-  const { type, reason = type !== "execute" && !isWork && what } = ask.action;
+  const { type, reason = type !== "execute" && !isWork && !wish.includes(what) && what } = ask.action;
   const isPlan = type === "plan";
   const [no, always, yes] = isPlan ? ["Keep planning", "Start, and edit freely", "Start"] : ["Don’t allow", "Always allow", "Allow"];
   const meaning = ask.always?.replaceAll(`${workspace()}/`, "");
@@ -2323,7 +2380,7 @@ function branch(name) {
 async function copyLast() {
   const last = [...app.nodes.values()].findLast(({ item }) => item.type === "message" && item.role === "assistant");
   if (!last) return note("It didn’t say anything yet.");
-  await navigator.clipboard.writeText(last.text);
+  await toClipboard(last.text);
   note("Copied its last answer.");
 }
 /** Save all of this window. */
@@ -2557,6 +2614,7 @@ document.addEventListener("keydown", (event) => {
   const isTyping = document.activeElement === input;
   // In a file, or in the name of one, keys only mean what they say.
   if (!isTyping && document.activeElement?.matches("textarea, input")) return;
+  if (isElsewhere()) return;
   const choices = app.menu && isTyping ? MENUS[app.menu]() : [];
   const ask = !app.menu && !input.value.trim() && app.asks[app.answers.length];
   if (key === "Enter" && (event.metaKey || event.ctrlKey) && app.back) {
@@ -2619,17 +2677,19 @@ const titleOf = ({ id, metadata }) => (isHome(id) ? nameOf(PERSONAL) : metadata.
 
 function drawWindows() {
   drawHome();
-  const windows = app.windows.filter(({ id }) => !isHome(id)).map((window) => {
+  // What goes on here is a window already, even while it's open in a terminal too.
+  const elsewhere = app.elsewhere.filter(({ metadata }) => !app.windows.some((window) => window.metadata.session === metadata.session && !window.metadata.fork));
+  const windows = [...elsewhere, ...app.windows.filter(({ id }) => !isHome(id))].map((window) => {
     const { id, metadata, agent } = window;
     const behind = inBackground(agent).length;
     const isOpen = id === app.open?.id;
     const status = isOpen && mood() !== "idle" ? mood() : app.finished.has(id) ? "finished" : agent.status;
     const about = [nameOf(metadata.agent), `in ${folderOf(window)}`, metadata.given_by && `from ${nameOf(metadata.given_by)}`, behind > 0 && `${behind} in the background`];
-    return { id, isOpen, status, title: metadata.title ?? folderOf(window), about: about.filter(Boolean).join(", ") };
+    return { id, isOpen, status, title: metadata.title ?? folderOf(window), about: about.filter(Boolean).join(", "), program: isElsewhere(window) && programOf(window) };
   });
-  keep($("windows"), windows, () => windows.length ? windows.map(({ id, isOpen, title, about, status }) => el("li", {},
-    el("button", { class: "window", title: about, "aria-current": `${isOpen}`, onclick: () => open(id) }, light(status), el("b", { class: "clip" }, title), el("small", {}, { waiting: "Needs you", finished: "Done" }[status])),
-    el("button", { class: "remove", "aria-label": `Close ${title}`, onclick: ({ currentTarget }) => close(id, currentTarget) }, "Close"))) : el("li", { class: "hint" }, "Each window is an agent at work. Open as many as you like."));
+  keep($("windows"), windows, () => windows.length ? windows.map(({ id, isOpen, title, about, status, program }) => el("li", {},
+    el("button", { class: "window", title: about, "aria-current": `${isOpen}`, onclick: () => open(id) }, light(status), el("b", { class: "clip" }, title), el("small", {}, { waiting: "Needs you", finished: "Done" }[status] ?? (program || ""))),
+    !program && el("button", { class: "remove", "aria-label": `Close ${title}`, onclick: ({ currentTarget }) => close(id, currentTarget) }, "Close"))) : el("li", { class: "hint" }, "Each window is an agent at work. Open as many as you like."));
 
   // Others that need you, work, or just finished split off from the island.
   const others = [...homes(), ...windows].filter(({ isOpen, status }) => !isOpen && ["waiting", "working", "finished"].includes(status)).slice(0, 3);
@@ -2690,12 +2750,12 @@ async function open(id, item) {
   if (app.open?.id === id && (!item || app.nodes.has(item))) return goTo(item);
   const isHere = () => app.open?.id === id;
   app.finished.delete(id);
-  reset(app.windows.find((window) => window.id === id));
+  reset([...app.windows, ...app.elsewhere].find((window) => window.id === id));
   if (isHome(id)) lookAtPersonal();
   app.isLoading = true;
   try {
     // The rest comes on the way up.
-    let [conversation, items] = await Promise.all([get(`/conversations/${id}`), get(`/conversations/${id}/items?limit=${howMany(true)}`)]);
+    let [conversation, items] = await Promise.all([get(pathOf(id)), get(`${pathOf(id)}/items?limit=${howMany(true)}`)]);
     while (item && items.has_more && !items.data.some(({ id }) => id === item)) {
       const older = await get(`/conversations/${id}/items?limit=100&after=${items.last_id}`);
       items = { ...older, data: [...items.data, ...older.data] };
@@ -2721,7 +2781,21 @@ async function open(id, item) {
   sayNext();
   lookUp();
   await sleep(700);
-  if (isHere()) post(`/conversations/${id}`, {}).then(freshen, () => {});
+  if (isHere() && !isElsewhere()) post(`/conversations/${id}`, {}).then(freshen, () => {});
+}
+
+/** What goes on in a terminal has no stream. When something happened there, what's new is read. */
+async function lookOn(now) {
+  const { id, version, agent: { status } } = app.open;
+  if (!now) {
+    if (!app.open.isOver) interrupt(); // Closed there. What was said stays here until the user leaves.
+    app.open.isOver = true;
+  } else if (now.version !== version || now.agent.status !== status || app.open.isOver) {
+    app.open = now;
+    const { data } = await get(`${pathOf(id)}/items?limit=${howMany()}`);
+    if (app.open !== now) return;
+    for (const item of data.reverse()) if (JSON.stringify(item) !== JSON.stringify(app.nodes.get(item.id)?.item)) put(item);
+  }
 }
 
 /** How many items to ask for at once. Those of the Personal Agent are in Starfen: only a few at first, so that something shows soon.
@@ -2745,7 +2819,7 @@ async function getOlder(older) {
   try {
     // Some may be here already, from before it began afresh.
     const page = older.held?.length ? { data: older.held, has_more: Boolean(older.after), last_id: older.after }
-      : await get(`/conversations/${app.open.id}/items?limit=${howMany()}&after=${older.after}`);
+      : await get(`${pathOf(app.open.id)}/items?limit=${howMany()}&after=${older.after}`);
     if (app.older !== older) return;
     putEarlier(upTo(page.data, page.has_more && page.last_id).reverse());
   } catch {
@@ -2996,7 +3070,7 @@ const amongGiven = (path) => base === "/host" && Boolean(givenFolder()) && `${pa
 async function lookAtGiven() {
   const files = [];
   for (let after = ""; ; ) {
-    const { data, has_more } = await get(`/files?limit=100${after && `&after=${after}`}`);
+    const { data, has_more } = await get(`/files?limit=1000${after && `&after=${after}`}`);
     files.push(...data);
     if (!has_more || !data.length) return files;
     after = data.at(-1).id;
@@ -3480,7 +3554,7 @@ function drawShelf() {
       isFolder ? drawing("glyph", "0 0 34 27", FOLDER) : icon({ picture: "picture", page: "globe" }[kindOf(path)] ?? "file"), el("span", { class: "clip" }, nameIn(path)),
       unsaved.includes(path) ? el("i", { class: "dot", "data-on": "pending", title: "Not saved yet" }) : el("small", {}, isFolder ? "" : size(bytes)), el("time", {}, changed ? moment(changed) : ""))]),
     !rows.length && el("div", { class: "none" }, drawing("glyph", "0 0 34 27", isShared && !path ? NEW_FOLDER : FOLDER),
-      el("p", {}, isShared && !path && missing ? (canShare ? "You don’t share a folder yet." : "Nothing is shared yet.") : missing ?? (isGiven ? "Files that you give agents show up here." : "Nothing in here")),
+      el("p", {}, isShared && !path && missing ? (setup?.shared ? "The shared folder can’t be opened. It was moved or deleted, or its disk isn’t connected." : canShare ? "You don’t share a folder yet." : "Nothing is shared yet.") : missing ?? (isGiven ? "Files that you give agents show up here." : "Nothing in here")),
       isShared && !path && missing && canShare && el("button", { type: "button", class: "way", onclick: openSetup }, "Choose one"))]);
   const place = $("shelf").querySelector("[data-part=rows]");
   for (const row of place.children) row.ariaCurrent = row.dataset.path === file?.path ? "true" : null;
@@ -3497,8 +3571,9 @@ function drawInside() {
   const { context = {}, quota = {}, skills = [], mcp_servers: servers = [], instructions = [], version, status } = agent();
   const background = inBackground();
   const { agent: name, session } = app.open.metadata;
-  const resume = agentOf(name).resume && `${agentOf(name).resume} ${session}`;
-  const state = version ? `Version ${version}` : status === "asleep" ? "It’s asleep. It wakes up when you need it." : "It’s waking up…";
+  const isThere = isElsewhere() && !app.open.isOver;
+  const resume = !isThere && agentOf(name).resume && `${agentOf(name).resume} ${session}`;
+  const state = isElsewhere() ? "Not one of Starfen’s. What it has inside only shows there." : version ? `Version ${version}` : status === "asleep" ? "It’s asleep. It wakes up when you need it." : "It’s waking up…";
   const full = context.limit ? context.used / context.limit : 0;
   const section = (name, sum, ...content) => el("section", {}, el("h3", {}, name, el("span", {}, sum)), content);
   const isNew = keep($("inside"), [name, state, session, context, quota.limits, skills, servers, instructions, background, folders()], () => [
@@ -3532,7 +3607,19 @@ async function letGo(id, button) {
 
 /* ---------- The Personal Agent. The user decides everything about it here. ---------- */
 
-const self = (status, isNews) => el("span", { class: "self", "data-status": status, "data-news": isNews }, app.personal?.emoji ?? "");
+/** Its own picture, with a class for how it is, as the app that it drew this for has it. An image runs nothing and loads nothing. */
+function drawn(status) {
+  const opening = '<svg class="';
+  const svg = app.look?.svg;
+  if (typeof svg !== "string" || !svg.startsWith(opening)) return null;
+  const how = { new: "asleep", asleep: "asleep", idle: "resting", finished: "resting" }[status] ?? status ?? "resting";
+  const picture = `<svg xmlns="http://www.w3.org/2000/svg" class="${how} ${svg.slice(opening.length)}`;
+  return el("img", { alt: "", src: `data:image/svg+xml,${encodeURIComponent(picture)}` });
+}
+const self = (status, isNews) => {
+  const picture = drawn(status);
+  return el("span", { class: "self", "data-status": status, "data-news": isNews, "data-drawn": Boolean(picture) }, picture ?? app.personal?.emoji ?? "");
+};
 const source = (id) => app.providers.find((one) => one.id === id);
 const modelOf = (id) => app.personal?.models.find((one) => one.id === id) ?? app.personal?.models.find((one) => one.model === id);
 /** The user's ChatGPT accounts. */
@@ -3543,8 +3630,10 @@ const usesPlan = () => isPersonal() && Boolean(app.personal?.ready) && source(ap
 /** What it planned, what the user decided, and where its models come from. */
 async function lookAtPersonal() {
   try {
-    const [personal, { data, problem }, { data: services }] = await Promise.all([get(`/models/${PERSONAL}${canNotify() ? "?notifies=true" : ""}`), get("/providers"), get("/connections")]);
-    Object.assign(app, { personal, providers: data, planTrouble: problem, services });
+    const [personal, { data, problem }, { data: services }, { data: skills }, { data: away }, look] = await Promise.all([
+      get(`/models/${PERSONAL}${canNotify() ? "?notifies=true" : ""}`), get("/providers"), get("/connections"), get("/skills?limit=1000"), get("/skills?limit=1000&put_away=true"), get("/states/personal.look").catch(() => null),
+    ]);
+    Object.assign(app, { personal, providers: data, planTrouble: problem, services, skills, away, look: look?.value ?? null });
     if (services.some(({ status }) => status === "pending")) closely = Math.max(closely, 2);
   } catch { return; } // It isn't there, or the server is on its way out.
   if (plans().some(({ status }) => status === "ready") && !localStorage.getItem("knows-plan") && isPersonal()) $("notice").hidden = false;
@@ -3571,12 +3660,12 @@ async function arrive() {
   const isBack = sessionStorage.getItem("signing-in");
   sessionStorage.removeItem("signing-in");
   const last = sessionStorage.getItem("open") ?? localStorage.getItem("open");
-  const [{ data }] = await Promise.all([get("/conversations?limit=100"), lookForAgents(), lookAtPersonal(), lookAtSetup().catch(() => {})]);
+  const [{ data }] = await Promise.all([get("/conversations?limit=100"), lookForAgents(), lookAtPersonal(), lookAtSetup().catch(() => {}), lookElsewhere()]);
   app.windows = data.filter(({ agent }) => agent);
   if (filesAt()) return openShelf();
   const goal = isBack ? null : last;
   const id = goal ?? app.personal?.conversation;
-  if (app.windows.some((window) => window.id === id)) {
+  if ([...app.windows, ...app.elsewhere].some((window) => window.id === id)) {
     await open(id);
     if (isBack && app.personal?.ready && (app.planTrouble || plans().some(({ problem }) => problem))) showSide("settings");
     return;
@@ -3615,23 +3704,27 @@ function drawHome() {
   const isNews = status === "finished";
   const about = isNews ? "Has something to tell you" : saysNow();
   $("home").setAttribute("aria-current", `${isOpen}`);
-  keep($("home"), [nameOf(PERSONAL), app.personal.emoji, about, status], () => [self(app.personal.ready ? status : "new", isNews), el("b", { class: "clip" }, nameOf(PERSONAL)), el("small", { class: "clip" }, about)]);
+  keep($("home"), [nameOf(PERSONAL), app.personal.emoji, app.look, about, status], () => [self(app.personal.ready ? status : "new", isNews), el("b", { class: "clip" }, nameOf(PERSONAL)), el("small", { class: "clip" }, about)]);
 }
 
 /** The first view: it needs a model, and then it says hello by itself. */
 function drawWelcome() {
   const place = flow.querySelector(".first") ?? flow.appendChild(el("div", { class: "first fresh" }));
-  const { ready } = app.personal ?? {};
+  const { ready, memory, models } = app.personal ?? {};
+  // After someone added a key, nobody says which of its models comes first.
+  const more = !ready && models?.length === 0 ? newModels() : [];
   const out = plans().find(({ status }) => status === "signed-out");
   const trouble = app.planTrouble ?? out?.problem;
   const isAwake = mood() === "working";
-  keep(place, [ready, isAwake, trouble], () => ready ? [self("working"), el("h1", {}, isAwake ? "It’s waking up" : "Say hello"), el("p", {}, isAwake ? "It has something to say in a moment." : "It’s here, and it listens.")] : [
+  keep(place, [ready, isAwake, trouble, app.look, memory, more], () => ready ? [self("working"), el("h1", {}, isAwake ? "It’s waking up" : "Say hello"), el("p", {}, isAwake ? "It has something to say in a moment." : "It’s here, and it listens.")] : [
     self("new"),
     el("h1", {}, "An agent that’s yours"),
-    el("p", {}, "It remembers what matters to you, plans ahead, and speaks up when there’s something to say. All it needs is a model to think with."),
+    el("p", {}, `It remembers what matters to you, plans ahead, and speaks up when there’s something to say. ${more.length ? "Pick the model that it should think with." : "All it needs is a model to think with."}`),
+    more.length > 0 && el("div", { class: "ways" }, pickModel("first", "Pick a model", more)),
     trouble && el("div", { class: "problem", role: "alert" }, icon("cross"), trouble),
     el("div", { class: "ways" }, signInButton(out?.id), el("button", { type: "button", class: "way", onclick: () => addPlace() }, icon("plug"), "Use another model")),
     el("p", { class: "fine" }, "With ChatGPT, it uses what your plan includes. OpenAI asks whether you agree first."),
+    memory && [el("p", { class: "fine" }, "Choose how it remembers. You can change that later."), chooseWay(memory)],
   ]);
 }
 
@@ -3661,27 +3754,21 @@ const PLACES = [
 function addPlace() {
   let place;
   const line = (id, more) => el("input", { id, autocomplete: "off", spellcheck: "false", ...more });
-  const url = line("place-url", { inputmode: "url", autocapitalize: "off", placeholder: "https://example.com/v1", oninput: () => look() });
+  const url = line("place-url", { inputmode: "url", autocapitalize: "off", placeholder: "https://example.com/v1" });
   const key = line("place-key", { type: "password", oninput() {
     // A key says whose it is.
     const typed = key.value.trim();
     const owner = place.keys && typed.length > 20 && PLACES.findLast(({ begins }) => begins && typed.startsWith(begins));
     if (owner && owner !== place) turnTo(owner);
   } });
-  const insecure = el("input", { type: "checkbox" });
   const [speaks, from] = [el("span", {}, "Responses API, or Anthropic’s"), el("span")];
   const parts = {
     url: field("Address", url, speaks),
     key: field("Key", key, from),
-    insecure: el("label", { class: "check" }, insecure, "Accept its self-signed certificate"),
   };
   const tray = el("div", { class: "tray", role: "radiogroup", "aria-label": "Whose models" }, PLACES.map((one) => el("label", {},
     el("input", { type: "radio", name: "place", onclick({ detail }) { turnTo(one); if (detail) startTyping(); } }), one.name)));
   const go = el("button", { class: "go" });
-  /** What follows from the address. */
-  const look = () => {
-    parts.insecure.hidden = Boolean(place.keys) || !/^https:/i.test(url.value.trim());
-  };
   const turnTo = (one) => {
     place = one;
     const at = PLACES.indexOf(one);
@@ -3693,19 +3780,17 @@ function addPlace() {
     parts.key.hidden = Boolean(one.hasNoKey);
     speaks.hidden = Boolean(one.url);
     url.value = one.url;
-    insecure.checked = false;
     // A key for one of them is nothing that the user's own server should get.
     if (!one.keys) key.value = "";
     key.placeholder = one.keys ? `${one.begins}…` : "";
     from.replaceChildren(one.keys ? el("a", { href: one.keys, target: "_blank", rel: "noopener noreferrer" }, "Get a key", icon("away")) : "Only if it needs one");
     go.textContent = one.url ? `Add ${one.name}` : "Add it";
-    look();
   };
   turnTo(PLACES[0]);
   const plan = el("div", { class: "ways" }, signInButton(undefined, true));
   openSheet("Add models", [plan, tray, ...Object.values(parts)], go, async (signal) => {
     const called = place.url ? place.called ?? place.name : "";
-    const { models } = await (await call("POST", "/providers", { url: url.value, key: key.value, name: called, insecure: insecure.checked }, signal)).json();
+    const { models } = await (await call("POST", "/providers", { url: url.value, key: key.value, name: called }, signal)).json();
     await lookAtPersonal();
     freshen();
     return plural(models.length, "model");
@@ -3788,7 +3873,7 @@ function drawSelf() {
   const { context = {}, instructions = [], skills = [] } = agent();
   const plans = Object.entries(personal.automations);
   const canPlan = personal.scopes.find(({ id }) => id === "automation")?.on;
-  part(place, "who", [nameOf(PERSONAL), personal.emoji, saysNow(), mood()], () => el("div", { class: "met" }, self(personal.ready ? mood() : "new"), el("div", {}, el("h2", {}, nameOf(PERSONAL)), el("p", {}, saysNow()))));
+  part(place, "who", [nameOf(PERSONAL), personal.emoji, app.look, saysNow(), mood()], () => el("div", { class: "met" }, self(personal.ready ? mood() : "new"), el("div", {}, el("h2", {}, nameOf(PERSONAL)), el("p", {}, saysNow()))));
   part(place, "trouble", app.trouble, () => el("div", { class: "problem", role: "alert" }, icon("cross"), app.trouble));
   const behind = inBackground();
   part(place, "behind", behind.length > 0 && behind, () => [heading("In the background", behind.length), behindRows(behind)]);
@@ -3799,21 +3884,41 @@ function drawSelf() {
   countDown();
   part(place, "plans", [plans, canPlan], () => [
     heading("What it planned", plans.filter(([, { on }]) => on).length || ""),
-    canPlan ? el("div", { class: "folds" }, plans.map(([id, one]) => {
+    canPlan ? plans.length > 0 && el("div", { class: "folds" }, plans.map(([id, one]) => {
       const isOnce = one.when === "Once" && one.next;
       const row = fold(`plan-${id}`, one.title, isOnce ? moment(one.next) : one.when, toggle(`plan-${id}-on`, one.title, one.on, (on) => tune({ automations: { [id]: { on } } })),
         el("p", {}, one.task),
-        one.at && line("At", el("input", { type: "time", value: one.at, "aria-label": "Time of day", "data-key": `plan-${id}-at`, onchange: ({ target }) => target.value && tune({ automations: { [id]: { at: target.value } } }) })),
         (one.last || (one.on && one.next && !isOnce)) && el("p", {}, [one.last && `Last time: ${moment(one.last)}`, one.on && one.next && !isOnce && `Next time: ${moment(one.next)}`].filter(Boolean).join("\n")),
-        !one.built_in && sure("Delete", () => tune({ automations: { [id]: null } })));
+        el("div", { class: "peeks" }, el("button", { type: "button", class: "peek", onclick: () => changePlan(id, one) }, "Change"), sure("Delete", () => tune({ automations: { [id]: null } }))));
       row.toggleAttribute("data-off", !one.on);
       return row;
     })) : el("p", { class: "hint" }, "It can’t plan anything while that’s switched off."),
-    canPlan && plans.length < 2 && el("p", { class: "hint" }, "It adds more by itself. Or ask for something, such as a reminder every morning.")]);
+    canPlan && plans.length < 2 && el("p", { class: "hint" }, "It plans things by itself. Or ask for something, such as a reminder every morning.")]);
   part(place, "knows", instructions.length > 0 && instructions, () => [heading("What it knows"), el("ul", { class: "rows" }, instructions.map(({ path }) => el("li", {}, icon("file"), el("button", { type: "button", class: "name", onclick: () => openFile(path) }, KNOWN[nameIn(path)] ?? nameIn(path)), el("span", {}, nameIn(path)))))]);
   part(place, "skills", skills.length > 0 && skills, () => [heading("Skills", skills.length), el("div", { class: "chips" }, skills.map(({ name, description }) => el("button", { class: "chip clip", title: description, onclick: () => fill(`/${name} `) }, name)))]);
   const full = context.limit ? context.used / context.limit : 0;
   part(place, "context", full > 0 && context, () => [heading("What it has in mind"), el("div", { class: "tube", style: `--full: ${full}`, role: "meter", "aria-label": "Context", "aria-valuenow": Math.round(full * 100) }, el("i")), el("div", { class: "numbers" }, el("b", {}, percent(full)), `${context.used.toLocaleString()} of ${count(context.limit)} tokens`)]);
+}
+/** Change a plan: what it's called, what it does then, and when. */
+function changePlan(id, { title, task, when, cron, next }) {
+  // Most come at a time of the day. Then only that is different, and the days stay.
+  const [, minute, hour, days] = cron?.match(/^(\d+) (\d+) (.+)$/) ?? [];
+  const before = days ? `${hour.padStart(2, "0")}:${minute.padStart(2, "0")}` : cron ?? new Date(next * 1000 - new Date(next * 1000).getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  const name = el("input", { id: "plan-name", value: title, required: true, autocomplete: "off" });
+  const what = el("textarea", { id: "plan-task", rows: 6, required: true, style: "font-family: inherit" }, task);
+  const time = el("input", { id: "plan-time", type: days ? "time" : cron ? "text" : "datetime-local", value: before, required: true, autocomplete: "off", spellcheck: "false" });
+  const newTime = () => {
+    if (time.value === before) return {};
+    if (!cron) return { at: new Date(time.value).toISOString() };
+    return { cron: days ? `${time.value.split(":").reverse().map(Number).join(" ")} ${days}` : time.value };
+  };
+  openSheet("Change a plan", [field("Name", name), field("What it does then", what), field("When", time, el("span", {}, days ? when.split(" at ")[0] : cron ? "As cron writes it" : when))],
+    el("button", { class: "go" }, "Change it"), async (signal) => {
+      const automations = { [id]: { title: name.value, task: what.value, ...newTime() } };
+      app.personal = await (await call("POST", `/models/${PERSONAL}`, { automations }, signal)).json();
+      draw();
+      freshen();
+    });
 }
 /** The light in the tube grows until it wakes up. */
 function countDown() {
@@ -3831,12 +3936,16 @@ const SPANS = [5, 10, 15, 30, 60, 120, 180, 360, 720, 1440, 2880, 4320, 10080];
 const WAITS = [1, 2, 5, 10, 15, 30, 60];
 const LEVELS = [["look", "Only look"], ["ask", "Ask first"], ["free", "By itself"]];
 
+/** How it remembers is up to the user. Which ways there are is up to the server. */
+const chooseWay = ({ way, ways }) => el("div", { class: "choose", role: "radiogroup", "aria-label": "How it remembers" }, ways.map(({ id, name, about }) => el("label", {},
+  el("input", { type: "radio", name: "way", checked: id === way, "data-key": `way-${id}`, onchange: () => tune({ settings: { memory: id } }) }), el("div", {}, el("b", {}, name), el("small", {}, about)))));
+
 /** Everything the user decides about it. The server keeps to that, whatever a model wants. */
 function drawSettings() {
   const place = $("settings");
   const { personal, providers } = app;
   if (!personal) return;
-  const { settings, models, scopes } = personal;
+  const { settings, models, scopes, memory } = personal;
   const set = (change) => tune({ settings: change });
 
   part(place, "trouble", app.trouble, () => el("div", { class: "problem", role: "alert" }, icon("cross"), app.trouble));
@@ -3856,12 +3965,9 @@ function drawSettings() {
   part(place, "add", true, () => el("div", { class: "ways" }, el("button", { type: "button", class: "way", onclick: () => addPlace() }, icon("plus"), "Add models")));
 
   // It never uses any other model than these.
-  const all = providers.filter(({ models }) => models.length).map(({ id, name, models }) => [name, models.map((model) => [JSON.stringify([id, model.id]), model.name])]);
-  const isKnown = (value) => models.some((one) => value === JSON.stringify([one.provider, one.model]));
-  const more = all.map(([name, models]) => [name, models.filter(([value]) => !isKnown(value))]).filter(([, models]) => models.length);
-  part(place, "models", models.length > 0 && [models, more], () => {
-    const add = choice("model-add", "Add a model", "", [["", "Add a model"], ...more], (value) => value && addModel(...JSON.parse(value)), { class: "chip add", title: "Add a model" });
-    add.lastChild.replaceWith(icon("plus"));
+  const more = newModels();
+  part(place, "models", (models.length > 0 || more.length > 0) && [models, more], () => {
+    const add = pickModel("model-add", models.length ? "Add a model" : "Pick a model", more);
     return [heading("Models"), el("p", { class: "hint" }, "It only uses the ones you pick."),
       el("div", { class: "chips" }, models.map((one) => el("span", { class: "chip with", "data-off": !one.ready, title: one.ready ? one.about : "Sign in to use it again" }, el("span", { class: "clip" }, one.label),
         models.length > 1 && el("button", { type: "button", "aria-label": `Remove ${one.label}`, onclick: () => set({ models: settings.models.filter((other) => other.id !== one.id) }) }, icon("cross")))), more.length > 0 && add)];
@@ -3892,6 +3998,9 @@ function drawSettings() {
     goesUp && el("p", { class: "hint", style: "margin-top: 12px" }, "When something is hard, it goes up by itself, to High at most.")];
   });
 
+  const old = memory.ways.filter(({ id }) => memory.from.includes(id)).map(({ name }) => name);
+  part(place, "memory", memory, () => [heading("How it remembers"), chooseWay(memory), old.length > 0 && el("p", { class: "hint" }, `What it knows from ${old.join(" and ")} is still to be taken over.`)]);
+
   part(place, "scopes", scopes, () => [heading("What it may do"), el("div", { class: "folds" }, scopes.map(({ id, name, description, on, level, tools }) => {
     const change = (change) => set({ scopes: { [id]: { on, level, off: tools.filter((tool) => !tool.on).map((tool) => tool.id), ...change } } });
     const canChange = tools.some(({ changes }) => changes);
@@ -3903,6 +4012,15 @@ function drawSettings() {
     row.toggleAttribute("data-off", !on);
     return row;
   }))]);
+
+  const { skills, away } = app;
+  const move = (id, put_away) => () => changeSkills(() => call("POST", skillAt(id), { put_away }));
+  const remove = (all) => () => changeSkills(async () => { for (const { id } of all) await call("DELETE", skillAt(id)); });
+  part(place, "skills", [skills], () => [heading("Skills", skills.length || ""),
+    skills.length > 0 && el("div", { class: "folds" }, skills.map((one) => skillRow(one, neededFor(one).length ? sure("Put away", move(one.id, true)) : el("button", { type: "button", class: "peek", onclick: move(one.id, true) }, "Put away")))),
+    el("div", { class: "ways" }, el("button", { type: "button", class: "way", "data-key": "skill", onclick: addSkill }, icon("plus"), "Add a skill"))]);
+  part(place, "away", away.length > 0 && away, () => [heading("Put away", away.length > 1 && sure("Delete all", remove(away))), el("div", { class: "folds" },
+    away.map((one) => skillRow(one, el("button", { type: "button", class: "peek", onclick: move(one.id, false) }, "Bring back"), sure("Delete for good", remove([one])))))]);
 
   part(place, "services", app.services, () => [heading("Connected services", app.services.length || ""),
     app.services.length > 0 && el("ul", { class: "rows services" }, app.services.map(({ id, name, status, problem: trouble, tools, command, url }) => el("li", { title: trouble ?? url ?? command ?? "" },
@@ -3920,6 +4038,44 @@ function drawSettings() {
     range("contact", "Speaking up by itself", contact, "Shortest pause", "Longest silence"))]);
 
   part(place, "notifications", ["Notification" in globalThis, canNotify()], () => [heading("Notifications"), el("ul", { class: "rows" }, el("li", {}, el("span", {}, "Show them in this browser"), toggle("notifies", "Show them in this browser", canNotify(), allowNotifications))), el("p", { class: "hint", style: "margin-top: 8px" }, canNotify() ? "When this page is closed, your computer shows them." : "For now, your computer shows them.")]);
+}
+
+/** The plans that name a skill. */
+const neededFor = ({ automations }) => automations.map((id) => app.personal.automations[id]?.title).filter(Boolean);
+/** One of its skills. What it says is only fetched once the row is open. */
+function skillRow(one, ...buttons) {
+  const { id, name, description, uses, used_at: usedAt, put_away_at: awayAt } = one;
+  const needs = neededFor(one);
+  const facts = [one.written_by === "agent" && "It wrote this itself.", uses ? `Used ${plural(uses, "time")}, last ${ago(usedAt)}.` : "No use noted yet.", needs.length > 0 && `Used in ${needs.map((title) => `“${title}”`).join(", ")}.`];
+  const says = el("div");
+  const row = fold(`skill-${id}`, name, awayAt ? `Put away ${ago(awayAt)}` : uses ? `Used ${ago(usedAt)}` : "No use noted yet", null,
+    el("p", {}, description), says, el("p", {}, facts.filter(Boolean).join(" ")), el("div", { class: "peeks" }, buttons));
+  const load = async () => {
+    if (!row.open || says.hasChildNodes()) return;
+    const { text } = await get(skillAt(id)).catch(({ message }) => ({ text: message }));
+    says.replaceChildren(prose(text));
+  };
+  row.addEventListener("toggle", load);
+  load();
+  return row;
+}
+const skillAt = (id) => `/skills/${encodeURIComponent(id)}`;
+async function changeSkills(change) {
+  app.trouble = null;
+  await change().catch((error) => { app.trouble = error.message; });
+  lookAtPersonal();
+  freshen();
+}
+/** Bring a skill: the whole folder with its `SKILL.md`. */
+function addSkill() {
+  const folder = el("input", { type: "file" });
+  folder.webkitdirectory = true;
+  folder.onchange = () => {
+    const form = new FormData();
+    for (const file of folder.files) form.append("files[]", file, file.webkitRelativePath);
+    changeSkills(() => call("POST", "/skills", form));
+  };
+  folder.click();
 }
 
 /** An address, a command as in a terminal, or what another app has under `mcpServers`. */
@@ -3959,6 +4115,18 @@ async function disconnect(id) {
 }
 
 /** From now on, the user and the agent can choose this one too. */
+/** All that it may not use yet, by whose it is. */
+function newModels() {
+  const isKnown = (provider, id) => app.personal.models.some((one) => one.provider === provider && one.model === id);
+  const more = app.providers.map(({ id: provider, name, models }) => [name, models.filter(({ id }) => !isKnown(provider, id)).map(({ id, name }) => [JSON.stringify([provider, id]), name])]);
+  return more.filter(([, models]) => models.length);
+}
+/** A chip with a list of these. The one that's picked may be used from then on. */
+function pickModel(key, words, more) {
+  const add = choice(key, words, "", [["", words], ...more], (value) => value && addModel(...JSON.parse(value)), { class: "chip add", title: words });
+  add.lastChild.replaceWith(icon("plus"));
+  return add;
+}
 function addModel(provider, id) {
   const { settings } = app.personal;
   const { name, about } = source(provider).models.find((model) => model.id === id);
@@ -4083,7 +4251,7 @@ const fits = new ResizeObserver(([{ target }]) => { if (target.offsetHeight) $("
 const computerOf = (id) => app.computers.find((one) => one.id === id);
 const atComputers = () => app.computer !== undefined;
 const hasPicture = (one) => one?.status === "running" && one.has_screen;
-/** The one that the Personal Agent uses, if the user says nothing else. */
+/** The one that's the Personal Agent's own. It uses no other one. */
 const isItsOwn = (one) => one?.id === app.personal?.computer;
 async function makeItsOwn({ id }) {
   app.personal = await post("/models/personal", { settings: { computer: id } });
@@ -4177,7 +4345,7 @@ function scene(one) {
   if (status === "running") return el("div", { class: "screen off" }, icon("terminal"), el("p", {}, "It’s on, and has no screen. Agents can run commands there."));
   if (status === "stopped" || status === "failed") return el("div", { class: "screen off" }, el("button", { type: "button", class: "power", title: "Turn it on", "aria-label": `Turn on ${name}`, onclick: () => handle(id, "/start") }, icon("power")), status === "failed" && el("p", {}, stateOf(one)));
   return el("div", { class: "screen off", "data-far": status === "preparing" && id }, el("span", { class: "wave", "data-kind": "thinking" }, el("i"), el("i"), el("i"), el("i")), el("p", {}, stateOf(one)),
-    status === "preparing" && [el("div", { class: "tube" }, el("i")), el("small", {}, "The first one takes a few minutes. After that, it’s seconds.")]);
+    status === "preparing" && [el("div", { class: "tube" }, el("i")), el("small", {}, "The first one takes a few minutes. Another one soon after that only takes seconds.")]);
 }
 
 function desk(one) {
@@ -4188,8 +4356,8 @@ function desk(one) {
       el("input", { value: name, "aria-label": "Name", spellcheck: "false", onchange: ({ target }) => handle(id, "", { name: target.value }) }),
       el("small", { class: "clip", title: image }, app.images.find((other) => other.id === image)?.name ?? image)),
     scene(one),
-    el("div", { class: "capsule", "data-mine": isMine(one) }, lightOf(one), el("span", { class: "clip" }, !isOn ? stateOf(one) : isMine(one) ? one.request ?? "You have it. Agents wait until you’re done" : `${isItsOwn(one) ? "Your agent uses this one" : "Agents can use it"}${one.has_screen ? ". Click on it to take over" : ""}`),
-      app.computers.length > 1 && app.personal && !isItsOwn(one) && el("button", { type: "button", class: "pill", title: "It uses this one from now on", onclick: () => makeItsOwn(one) }, "Give it to your agent"),
+    el("div", { class: "capsule", "data-mine": isMine(one) }, lightOf(one), el("span", { class: "clip" }, !isOn ? stateOf(one) : isMine(one) ? one.request ?? "You have it. Agents wait until you’re done" : `${isItsOwn(one) ? "Your agent uses this one" : "No agent uses this one"}${one.has_screen ? ". Click on it to take over" : ""}`),
+      app.personal && !isItsOwn(one) && el("button", { type: "button", class: "pill", title: "It uses this one from now on, and no other", onclick: () => makeItsOwn(one) }, "Give it to your agent"),
       isMine(one) && el("button", { type: "button", class: "pill yes", onclick: () => give(id, "agent") }, "I’m done"),
       isOff ? el("button", { type: "button", class: "pill yes", onclick: () => handle(id, "/start") }, "Turn on") : el("button", { type: "button", class: "pill", onclick: () => handle(id, "/stop") }, "Turn off"),
       sure("Delete", () => dropComputer(id), "pill")),
@@ -4248,7 +4416,9 @@ async function restart(id) {
 }
 
 function overview() {
-  const make = async (image) => { const made = await handle(null, "", { image, size: app.newSize }); if (made) { app.newSize = null; openComputers(made.id); } };
+  // The Personal Agent's first one is made for it. Any further one is nobody's, until the user gives it away.
+  const whose = app.personal && !computerOf(app.personal.computer) ? { agent: PERSONAL } : {};
+  const make = async (image) => { const made = await handle(null, "", { image, size: app.newSize, ...whose }); if (made) { app.newSize = null; if (whose.agent) await lookAtPersonal(); openComputers(made.id); } };
   const usual = app.setup?.computers?.size;
   const size = usual && { ...usual, ...app.newSize };
   const kind = (shape, name, about, onclick) => el("button", { type: "button", class: "kind", onclick }, icon(shape), el("div", {}, el("b", {}, name), el("small", {}, about)));
@@ -4461,15 +4631,14 @@ function drawSetup() {
 }
 
 const line = (label, ...what) => el("div", { class: "line-up" }, el("span", {}, label), what);
-function agentRow([id, { name, on, led, permissions, modes, about }]) {
+function agentRow([id, { name, on, led, permissions, modes }]) {
   const set = (change) => settle({ agents: { [id]: change } });
   const key = `setup-${id}`;
   const row = fold(key, name, !on ? "Switched off" : led ? "Takes work" : "Only works for you", toggle(`${id}-on`, `Use ${name}`, on, (on) => set({ on })),
     !on ? el("p", {}, "Nobody can use it here.") : el("ul", { class: "settle" },
       drawModels(id, el("li", { "data-models": id })),
       el("li", {}, line("Takes work from your agent", toggle(`${id}-led`, "Takes work", led, (led) => set({ led })))),
-      led && el("li", {}, line("How far it may go", choice(`${id}-mode`, "How far it may go", permissions, modes.map(({ id, name }) => [id, name]), (permissions) => set({ permissions }))), el("p", { class: "hint" }, modes.find(({ id }) => id === permissions)?.description)),
-      led && el("li", {}, el("textarea", { rows: 2, placeholder: "What it’s good at. Your agent reads this.", "aria-label": "What it’s good at", "data-key": `${id}-about`, onchange: ({ target }) => set({ about: target.value.trim() }) }, about))));
+      led && el("li", {}, line("How far it may go", choice(`${id}-mode`, "How far it may go", permissions, modes.map(({ id, name }) => [id, name]), (permissions) => set({ permissions }))), el("p", { class: "hint" }, modes.find(({ id }) => id === permissions)?.description))));
   row.toggleAttribute("data-off", !on);
   row.firstChild.addEventListener("click", (event) => { if (on && !row.open && !event.defaultPrevented) askModels(id); });
   if (on && openRows.has(key) && !app.offers.has(id)) askModels(id);
@@ -4665,8 +4834,8 @@ class Live {
     this.isOpening = true;
     const path = `/v1/computers/${this.id}/screen`;
     // A browser can't add headers here, so the key and the proof go where it can say something.
-    const proof = await prove("GET", path, device.key).finally(() => { this.isOpening = false; });
-    const socket = (this.socket = new WebSocket(`${location.origin.replace("http", "ws")}${path}`, ["binary", `openai-insecure-api-key.${device.key}`, `starfen-dpop.${proof}`]));
+    const proof = await (isBound ? prove("GET", path, device.key) : Promise.resolve()).finally(() => { this.isOpening = false; });
+    const socket = (this.socket = new WebSocket(`${location.origin.replace("http", "ws")}${path}`, ["binary", `openai-insecure-api-key.${device.key}`, ...(proof ? [`starfen-dpop.${proof}`] : [])]));
     socket.binaryType = "arraybuffer";
     this.watch(socket, reader(socket)).catch(() => {}).finally(() => {
       socket.close();
@@ -4829,11 +4998,17 @@ let closely = 0; // How many more times to look at everything, because it may be
 let looks = 0;
 const freshen = () => { closely = 5; refresh().catch(() => {}); };
 
+async function lookElsewhere() {
+  const before = new Map(app.elsewhere.map(({ id, agent }) => [id, agent.status]));
+  app.elsewhere = (await get("/sessions").catch(() => ({ data: [] }))).data;
+  for (const { id, agent } of app.elsewhere) if (agent.status === "idle" && id !== app.open?.id && ["working", "waiting"].includes(before.get(id))) app.finished.add(id);
+}
+
 async function refresh() {
   const look = ++looks;
   if ($("app").dataset.only) return; // A device for files alone has nothing else to keep up with.
   if (closely > 0 || look % 4 === 0 || canNotify()) lookAtPersonal();
-  const [{ data }] = await Promise.all([get("/conversations?limit=100"), lookAtComputers().catch(() => {})]);
+  const [{ data }] = await Promise.all([get("/conversations?limit=100"), lookAtComputers().catch(() => {}), lookElsewhere()]);
   if (look !== looks) return; // A later look is already on its way.
   const its = data.find(({ id }) => isHome(id));
   if (its) hear(its).catch(() => {});
@@ -4858,6 +5033,7 @@ async function refresh() {
     const { response } = conversation.agent;
     if (response && !app.isLoading && !isWorking() && response !== app.run?.id) follow(response);
   }
+  if (isElsewhere() && !app.isLoading) await lookOn(app.elsewhere.find(({ id }) => id === app.open.id));
   draw();
   if (app.open && !app.isLoading) await lookAtCalls();
 }
@@ -5041,11 +5217,13 @@ $("notice").prepend(chatgpt());
 $("noticed").onclick = () => { $("notice").hidden = true; localStorage.setItem("knows-plan", "yes"); input.focus(); };
 
 toggleInside(innerWidth > 1180);
+// Whoever opens it on the local network reads what that means, for as long as the page is there.
+if (!isBound) $("banner").textContent = "Not encrypted: anyone on this network can read this page and what you send.";
 (async () => {
   const code = codeInAddress();
   await wake();
   // A device that's let in already doesn't need another key.
-  const isIn = device.key && (!code || (await fetch("/v1/keys/current", { headers: { authorization: `DPoP ${device.key}`, dpop: await prove("GET", "/v1/keys/current", device.key) } })).ok);
+  const isIn = device.key && (!code || (await fetch("/v1/keys/current", { headers: await shown("GET", "/v1/keys/current", device.key) })).ok);
   if (isIn) return arrive();
   if (code) return found(code);
   lock();

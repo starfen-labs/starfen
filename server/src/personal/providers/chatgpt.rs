@@ -269,7 +269,7 @@ impl OpenAi {
             .as_ref()
             .is_some_and(|known| *known != claims.sub)
         {
-            let message = "That's another account. To use it too, add it with “Add models”.";
+            let message = "That's another account. To use it too, add it as a new one.";
             return Err(Trouble::Lasting(message.into()));
         }
         Ok(Account {

@@ -19,24 +19,27 @@ use tracing::{error, warn};
 use super::{
     Personal, Wanted,
     choice::{Choice, SWITCH, StandIns, Switch},
-    clock,
-    clock::{Due, TIDY},
-    context::{self, Window, now},
-    files::Files,
+    clock::{self, Due},
+    context::{self, Window, begins_a_turn, now},
     history::{self, RESULT, WAKE},
     inbox::{Inbox, News, What},
     jobs::{Job, Jobs},
     providers::{Event, Request, Trouble},
-    scopes::{self, Call, Outcome, SENT, Way},
+    question::Question,
+    scopes::{self, Call, Outcome, SENT, Scope},
     settings::{Settings, rank},
     summary,
 };
 use crate::{
     computers::Seen,
+    config::patched,
     objects::{Item, Usage, new_id},
     working::{
         Uploads,
-        agent::{Action, Answer, Ask, Attachment, Content, Kind, Message, Reply, Step, Wants},
+        agent::{
+            Action, Answer, Ask, Attachment, Content, Function, Kind, Message, Reply, Step, Wants,
+            undecided,
+        },
     },
 };
 
@@ -66,6 +69,8 @@ pub struct Turn {
     stand_ins: Mutex<StandIns>,
     /// The part of the conversation that it reads.
     window: Arc<Mutex<Window>>,
+    /// What the client that asked last does itself.
+    functions: Arc<Mutex<Vec<Function>>>,
     /// What this turn added so far, as the model wrote it.
     items: Mutex<Vec<Value>>,
     /// What the model sees next to the result of the call that it's in, and what can be pressed there.
@@ -75,10 +80,22 @@ pub struct Turn {
     draft: Mutex<(String, String)>,
     /// What it waits for, and since when.
     asks: Mutex<HashMap<String, (Reply<Answer>, Instant)>>,
+    /// The ID of what's kept about that.
+    question: Mutex<Option<String>>,
+    /// What it had asked when Starfen ended, if it goes on from there.
+    again: Option<Question>,
     /// What comes in while it's at this.
     pub inbox: Inbox,
     /// What runs for this conversation, also when no turn is on.
     pub jobs: Arc<Jobs>,
+}
+
+/// What the user allowed.
+#[derive(Default)]
+struct May {
+    always: bool,
+    /// What they changed in the input before they said yes, as in RFC 7396.
+    change: Option<Value>,
 }
 
 /// The scope that it can always use, also when it sums up.
@@ -153,14 +170,28 @@ impl Turn {
             choice: Mutex::default(),
             stand_ins: Mutex::default(),
             window,
+            functions: Arc::default(),
             items: Mutex::default(),
             pictures: Mutex::default(),
             list: Mutex::default(),
             draft: Mutex::default(),
             asks: Mutex::default(),
+            question: Mutex::default(),
+            again: None,
             inbox: Inbox::default(),
             jobs,
         }
+    }
+
+    /// The same turn, which can also call what the client does itself, as that is now and later.
+    pub fn offered(self, functions: Arc<Mutex<Vec<Function>>>) -> Self {
+        Self { functions, ..self }
+    }
+
+    /// The same turn, which goes on where it asked this before Starfen ended.
+    pub fn after(self, question: Question) -> Self {
+        let again = Some(question);
+        Self { again, ..self }
     }
 
     pub fn is_alone(&self) -> bool {
@@ -170,11 +201,6 @@ impl Turn {
     /// Whether it began without a word from the user.
     pub fn is_by_itself(&self) -> bool {
         !matches!(self.why, Why::Said(_))
-    }
-
-    /// Whether it goes through its notes now, maybe next to something else.
-    pub fn is_tidying(&self) -> bool {
-        matches!(&self.why, Why::Due(due) if due.automations.iter().any(|one| one.id == TIDY))
     }
 
     /// Whether it comes again by itself if nothing came of it.
@@ -193,11 +219,16 @@ impl Turn {
         } else {
             Step::Began
         });
-        let items = self.agent.items(&self.conversation, MOST).map_err(broken)?;
-        *lock(&self.stand_ins) = StandIns::after(&items);
-        let (summary, items) = summary::latest(&items);
+        let (agent, conversation) = (&self.agent, &self.conversation);
+        let switches = agent.store.naming(conversation, SWITCH, MOST);
+        *lock(&self.stand_ins) = StandIns::after(&switches.map_err(broken)?);
+        let items = agent.counting(conversation).map_err(broken)?;
+        let (summary, mut items) = summary::latest(&items);
         let choice = self.agent.choose(&self.why, &self.wanted);
         *lock(&self.choice) = choice.as_ref().ok().cloned();
+        if let Some(question) = &self.again {
+            items = self.ask_again(question, items).await?;
+        }
         let mut room = self.room();
         let (mut head, mut before, news) = self.look(items, summary, room)?;
         let held = match self.why {
@@ -266,6 +297,42 @@ impl Turn {
         }
         let message = "It went on for too long, so it was stopped.";
         Err(Trouble::Over(message.into()))
+    }
+
+    /// Take up the turn where it was when Starfen ended: ask that again, and then do the calls that
+    /// were left. Returns what came before the turn.
+    async fn ask_again<'a>(
+        &self,
+        question: &Question,
+        items: &'a [Item],
+    ) -> Result<&'a [Item], Trouble> {
+        let asked = items.iter().position(|item| item.id() == question.id);
+        let (known, news) = items.split_at(asked.unwrap_or(items.len()));
+        let begins = known.iter().rposition(|item| begins_a_turn(item.body()));
+        let (before, turn) = known.split_at(begins.unwrap_or_default());
+        let bodies = |items: &[Item]| -> Vec<_> {
+            let bodies = items.iter().map(Item::body);
+            bodies.cloned().collect()
+        };
+        *lock(&self.items) = bodies(turn);
+        let store = &self.agent.store;
+        let forgotten = store.delete_item(&self.conversation, &question.id);
+        forgotten.map_err(broken)?;
+        let calls = self.open_calls();
+        for call in &calls {
+            let text = |name: &str| call[name].as_str().unwrap_or_default();
+            if (text("namespace"), text("name")) != ("contact", "tell") {
+                self.tell(self.begun(call));
+            }
+        }
+        for call in &calls {
+            if !self.inbox.has_mail() {
+                self.perform(call).await?;
+            }
+        }
+        // It hears this only now, because a result has to come right after its call.
+        lock(&self.items).extend(bodies(news.get(1..).unwrap_or_default()));
+        Ok(before)
     }
 
     /// Whoever was asked can't answer. Someone else goes on from here, if there is anyone.
@@ -383,19 +450,21 @@ impl Turn {
         }
     }
 
+    /// The calls that nothing came of yet.
+    fn open_calls(&self) -> Vec<Value> {
+        let items = lock(&self.items);
+        let all = |kind: &'static str| items.iter().filter(move |item| item["type"] == kind);
+        let is_done = |call: &&Value| {
+            let mut outputs = all("function_call_output");
+            outputs.any(|output| output["call_id"] == call["call_id"])
+        };
+        let open = all("function_call").filter(|call| !is_done(call));
+        open.cloned().collect()
+    }
+
     /// The user was faster than these calls, so they don't happen.
     fn skip_calls(&self) -> Result<(), Trouble> {
-        let open: Vec<_> = {
-            let items = lock(&self.items);
-            let all = |kind: &'static str| items.iter().filter(move |item| item["type"] == kind);
-            let is_done = |call: &&Value| {
-                let mut outputs = all("function_call_output");
-                outputs.any(|output| output["call_id"] == call["call_id"])
-            };
-            let open = all("function_call").filter(|call| !is_done(call));
-            open.cloned().collect()
-        };
-        for call in &open {
+        for call in &self.open_calls() {
             self.tell(self.ready(call));
             let id = call["id"].as_str().unwrap_or_default().into();
             self.tell(Step::CallSkipped { id });
@@ -472,22 +541,23 @@ impl Turn {
         if !news.is_empty() {
             self.add(note(&news.join("\n\n")))?;
         }
+        if self.again.is_some() {
+            return Ok(()); // That's written down since then.
+        }
         match &self.why {
             Why::Said(message) => self.take_up(message),
             Why::Met => {
                 let language = self.agent.language().unwrap_or_else(|| "en".into());
                 let mut item = note(&format!(
                     "This is a new conversation, and the user just opened it. Say hello in one or \
-                     two lines. If you don't know each other yet, begin with that. Their browser \
-                     asks for these languages: {language}. Use the first one."
+                     two lines, or a few more if you know them a little. If you don't know each \
+                     other yet, begin with that. Their browser asks for these languages: \
+                     {language}. Use the first one, unless you know that they want another."
                 ));
                 item[WAKE] = json!({ "alone": false });
                 self.add(item)
             }
-            Why::Due(due) => {
-                let task = task(due, self.agent.way, &self.agent.files);
-                self.wake_up(&about(due), &task)
-            }
+            Why::Due(due) => self.wake_up(&about(due), &task(due)),
             Why::News { alone: true } => self.wake_up("News about what it began", NEWS_ALONE),
             Why::News { alone: false } => {
                 let mut item = note(NEWS);
@@ -497,7 +567,7 @@ impl Turn {
             Why::SumUp(wish) => {
                 let settings = self.settings().map_err(broken)?;
                 let can_remember = scopes::can_change(&self.agent.scopes(), &settings, MEMORY);
-                let remember = can_remember.then(|| self.agent.way.wording().summing_up);
+                let remember = can_remember.then(|| self.agent.way().wording().summing_up);
                 self.add(note(&summary::task(remember, wish)))
             }
         }
@@ -556,6 +626,14 @@ impl Turn {
         self.perform(&call).await
     }
 
+    /// What it can do now: the agent's scopes, and one more for what the client does itself.
+    fn scopes(&self) -> Vec<Box<dyn Scope>> {
+        let mut scopes = self.agent.scopes();
+        let client = scopes::Client::new(lock(&self.functions).clone());
+        scopes.extend(client.map(|client| Box::new(client) as Box<dyn Scope>));
+        scopes
+    }
+
     /// Ask the model once. Returns the calls it wants to make.
     async fn think(
         &self,
@@ -582,7 +660,7 @@ impl Turn {
                 &model,
                 &|part, whole| read_in(&self.agent.uploads, part, whole),
             ),
-            tools: scopes::offer(&self.agent.scopes(), &settings, self.is_alone()),
+            tools: scopes::offer(&self.scopes(), &settings, self.is_alone()),
         };
         let is_last = choice.line.is_last();
         let mut answer = self
@@ -617,11 +695,7 @@ impl Turn {
                         // A message isn't a call to anyone but the agent.
                         is_shown = (scope, tool) != ("contact", "tell");
                         if is_shown {
-                            let call = Call {
-                                id: &id,
-                                tool,
-                                input: &Value::Null,
-                            };
+                            let call = Call::new(&id, tool, &Value::Null);
                             let action = self.agent.describe(scope, call);
                             self.tell(Step::Call {
                                 id: id.clone(),
@@ -724,18 +798,29 @@ impl Turn {
 
     /// A call the way clients see it, once all of it is there.
     fn ready(&self, item: &Value) -> Step {
+        let text = |name: &str| item[name].as_str().unwrap_or_default().to_owned();
+        Step::CallReady {
+            id: text("id"),
+            input: text("arguments"),
+            action: self.action(item),
+        }
+    }
+
+    /// The same call, for clients that don't know of it yet.
+    fn begun(&self, item: &Value) -> Step {
+        let text = |name: &str| item[name].as_str().unwrap_or_default().to_owned();
+        Step::Call {
+            id: text("id"),
+            name: text("name"),
+            action: self.action(item),
+        }
+    }
+
+    fn action(&self, item: &Value) -> Action {
         let text = |name: &str| item[name].as_str().unwrap_or_default();
         let input = serde_json::from_str(text("arguments")).unwrap_or_default();
-        let call = Call {
-            id: text("id"),
-            tool: text("name"),
-            input: &input,
-        };
-        Step::CallReady {
-            id: call.id.into(),
-            input: text("arguments").into(),
-            action: self.agent.describe(text("namespace"), call),
-        }
+        let call = Call::new(text("id"), text("name"), &input);
+        self.agent.describe(text("namespace"), call)
     }
 
     /// Use a tool, and write down what came of it.
@@ -753,11 +838,7 @@ impl Turn {
             arguments
         })
         .unwrap_or_default();
-        let call = Call {
-            id,
-            tool,
-            input: &input,
-        };
+        let call = Call::new(id, tool, &input);
         let action = self.agent.describe(scope, call);
         let is_message = (scope, tool) == ("contact", "tell");
         if !is_message {
@@ -784,6 +865,10 @@ impl Turn {
         });
         if is_job {
             result[JOB] = json!(true);
+        }
+        if !action.changes.is_empty() {
+            result["paths"] = json!(action.paths);
+            result["changes"] = json!(action.changes);
         }
         // The model sees the pictures until the turn is over. After that, it only knows that there
         // were some.
@@ -836,8 +921,25 @@ impl Turn {
         arguments: &str,
         action: &Action,
     ) -> Outcome {
+        // It asked for this before Starfen ended. What it takes may not be there yet, so that comes
+        // after the answer.
+        let (mut may, mut input) = (None, call.input.clone());
+        if let Some(question) = self.again.as_ref().filter(|again| again.call == call.id)
+            && let Some(always) = &question.always
+        {
+            let action = Action {
+                reason: question.reason.clone().or_else(|| action.reason.clone()),
+                workspace: question.workspace.clone(),
+                ..action.clone()
+            };
+            may = Some(
+                self.may(call, arguments, action, always, &mut input)
+                    .await?,
+            );
+            self.agent.connections.wait_for(scope).await?;
+        }
         let settings = self.settings().map_err(|error| error.to_string())?;
-        let scopes = self.agent.scopes();
+        let scopes = self.scopes();
         let scope = scopes.iter().find(|one| one.id() == scope);
         let scope = &**scope.ok_or("There's no such tool.")?;
         let tools = scopes::tools(scope, &settings, self.is_alone());
@@ -849,63 +951,126 @@ impl Turn {
             false => "The user doesn't allow this, or it makes no sense now.",
         })?;
         // Nobody has to decide about something that can't work.
-        let more = scope.check(call, &self.agent)?;
-        let must_ask = scopes::must_ask(scope, tool, &settings);
+        let mut terms = scope.check(call.with(&input), &self.agent)?;
+        let must_ask = terms.is_closed || scopes::must_ask(scope, tool, &settings);
         if self.is_silent() && (scope.id() != MEMORY || must_ask) {
             return Err("You can't do this now. Put it into the summary.".into());
         }
-        if must_ask {
-            let always = format!("{}: {}", scope.name(), tool.name);
-            let answer = self.ask(Ask {
-                id: new_id("mcpr"),
-                call: call.id.into(),
-                tool: call.tool.into(),
-                input: arguments.into(),
-                action: Action {
-                    reason: more.or_else(|| action.reason.clone()),
-                    ..action.clone()
-                },
-                wants: Wants::Permission {
-                    always: Some(always),
-                },
-            });
-            match answer.await {
-                Some(Answer::Yes | Answer::Chose(_)) => {}
-                Some(Answer::Always) => {
-                    let saved = self.agent.change_settings(|settings| {
-                        let switch = settings.scopes.entry(scope.id().into()).or_default();
-                        switch.always.insert(tool.id.clone(), tool.print());
-                    });
-                    saved.map_err(|error| format!("{error:#}."))?;
-                }
-                Some(Answer::No(Some(words))) => {
-                    return Err(format!("The user said no, and: {words}"));
-                }
-                Some(Answer::No(None)) => return Err("The user said no.".into()),
-                Some(Answer::Unseen) | None => {
-                    return Err(
-                        "The user hasn't answered yet. Don't wait for it, and don't try again now."
-                            .into(),
-                    );
-                }
-            }
+        let folder = terms.workspace.as_ref();
+        let folder = folder.map(|one| one.display().to_string());
+        // The name of a folder can lead to another one by now, which isn't the one that they saw.
+        let seen = self
+            .again
+            .as_ref()
+            .and_then(|again| again.workspace.as_ref());
+        may = may.filter(|may| {
+            may.change.is_some() || seen.is_none_or(|seen| folder.as_ref() == Some(seen))
+        });
+        if must_ask && may.is_none() {
+            let always = match &folder {
+                Some(folder) if terms.is_closed => format!("{} in {folder}", scope.name()),
+                _ => format!("{}: {}", scope.name(), tool.name),
+            };
+            let action = Action {
+                reason: terms.reason.take().or_else(|| action.reason.clone()),
+                workspace: folder,
+                ..action.clone()
+            };
+            may = Some(
+                self.may(call, arguments, action, &always, &mut input)
+                    .await?,
+            );
+            // They may have changed it to something that can't work, or that they opened before.
+            terms = scope.check(call.with(&input), &self.agent)?;
         }
-        scope.call(call, self).await
+        let call = Call {
+            is_agreed: may.is_some(),
+            ..call.with(&input)
+        };
+        let May { always, change } = may.unwrap_or_default();
+        if always {
+            let saved = match terms.workspace.filter(|_| terms.is_closed) {
+                Some(folder) => self.agent.open_folder(&folder),
+                None => self.agent.change_settings(|settings| {
+                    let switch = settings.scopes.entry(scope.id().into()).or_default();
+                    switch.always.insert(tool.id.clone(), tool.print());
+                }),
+            };
+            saved.map_err(|error| format!("{error:#}."))?;
+        }
+        let outcome = scope.call(call, self).await;
+        let Some(change) = change else { return outcome };
+        let more = |came| format!("The user said yes, but with this changed: {change}\n\n{came}");
+        outcome.map(more).map_err(more)
+    }
+
+    /// Ask the user whether it may do this. If not, that's what it hears of them. If they change
+    /// something first, that's in the `input` then.
+    async fn may(
+        &self,
+        call: Call<'_>,
+        arguments: &str,
+        action: Action,
+        always: &str,
+        input: &mut Value,
+    ) -> Result<May, String> {
+        let answer = self.ask(Ask {
+            id: new_id("mcpr"),
+            call: call.id.into(),
+            tool: call.tool.into(),
+            input: arguments.into(),
+            action,
+            wants: Wants::Permission {
+                always: Some(always.into()),
+                can_change: true,
+            },
+        });
+        Err(match answer.await {
+            Some(Answer::Yes | Answer::Chose(_)) => return Ok(May::default()),
+            Some(Answer::Always) => {
+                return Ok(May {
+                    always: true,
+                    change: None,
+                });
+            }
+            Some(Answer::Changed {
+                input: change,
+                always,
+            }) => {
+                *input = patched(input, change.clone()).map_err(|error| error.to_string())?;
+                let change = Some(change);
+                return Ok(May { always, change });
+            }
+            Some(Answer::No(Some(words))) => format!("The user said no, and: {words}"),
+            Some(Answer::No(None)) => "The user said no.".into(),
+            Some(Answer::Undecided(words)) => undecided(words.as_deref()),
+            Some(Answer::Unseen | Answer::Output(_)) | None => {
+                "The user hasn't answered yet. Don't wait for it, and don't try again now.".into()
+            }
+        })
     }
 
     /// Ask the user, and wait. `None` if it can't wait any longer.
     pub async fn ask(&self, ask: Ask) -> Option<Answer> {
         let (reply, answer) = oneshot::channel();
         lock(&self.asks).insert(ask.id.clone(), (reply, Instant::now()));
-        if self.is_alone() {
+        let is_again = self
+            .again
+            .as_ref()
+            .is_some_and(|again| again.call == ask.call);
+        if self.is_alone() && !is_again {
             let about = ask.action.about.lines().next().unwrap_or_default();
             self.agent.notify(&match ask.wants {
                 Wants::Permission { .. } => format!("May it do this? {about}"),
-                Wants::Choice => about.to_owned(),
+                Wants::Choice | Wants::Output => about.to_owned(),
             });
         }
-        self.tell(Step::Ask(vec![ask]));
-        tokio::select! {
+        self.keep_question(&ask);
+        self.tell(match is_again {
+            true => Step::AskAgain(vec![ask]),
+            false => Step::Ask(vec![ask]),
+        });
+        let answer = tokio::select! {
             biased;
             answer = answer => answer.ok(),
             // They said something before they saw this.
@@ -913,7 +1078,36 @@ impl Turn {
                 self.withdraw();
                 None
             }
+        };
+        self.drop_question();
+        answer
+    }
+
+    /// Write down what it asks. If Starfen ends before the user answers, it asks that again.
+    fn keep_question(&self, ask: &Ask) {
+        let Some(question) = Question::of(ask, &self.why) else {
+            return;
+        };
+        let store = &self.agent.store;
+        match store.add_items(&self.conversation, &[question.item()]) {
+            Ok(()) => *lock(&self.question) = Some(question.id),
+            Err(error) => error!("can't keep a question: {error:#}"),
         }
+    }
+
+    /// It's answered, or nobody has to answer it any longer.
+    pub fn drop_question(&self) {
+        let Some(id) = lock(&self.question).take() else {
+            return;
+        };
+        if let Err(error) = self.agent.store.delete_item(&self.conversation, &id) {
+            error!("can't forget a question: {error:#}");
+        }
+    }
+
+    /// Whether the user can still answer it after Starfen was closed in the meantime.
+    pub fn has_question(&self) -> bool {
+        lock(&self.question).is_some()
     }
 
     /// The user says more while it's at this. Returns `false` if this has nothing to do with them.
@@ -1190,7 +1384,7 @@ pub async fn aside(
     let why = Why::Said(Message::default());
     let mut choice = agent.choose(&why, &wanted)?;
     let settings = agent.settings().map_err(broken)?;
-    let items = agent.items(conversation, MOST).map_err(broken)?;
+    let items = agent.counting(conversation).map_err(broken)?;
     let (summary, items) = summary::latest(&items);
     let user = |text: &str| json!({ "type": "message", "role": "user", "content": [{ "type": "input_text", "text": text }] });
     let mut now = vec![context::note(
@@ -1282,11 +1476,7 @@ pub fn lost_jobs(agent: &Personal, items: &[Item]) -> Vec<Item> {
     let lost = calls.filter(|call| !is_heard(&call["id"])).map(|call| {
         let text = |name: &str| call[name].as_str().unwrap_or_default();
         let input = serde_json::from_str(text("arguments")).unwrap_or_default();
-        let words = Call {
-            id: text("id"),
-            tool: text("name"),
-            input: &input,
-        };
+        let words = Call::new(text("id"), text("name"), &input);
         let action = agent.describe(text("namespace"), words);
         let about = match action.kind {
             Kind::Delegate => action.about.lines().next().unwrap_or_default(),
@@ -1323,28 +1513,33 @@ fn about(due: &Due) -> String {
 }
 
 /// The same for the agent, with all it needs to know.
-fn task(due: &Due, way: &dyn Way, files: &Files) -> String {
+fn task(due: &Due) -> String {
     let mut text = String::from(
         "You woke up by yourself. The user isn't here, and doesn't see what you write. Only the \
          tool `tell` reaches them.\n",
     );
     for one in &due.automations {
-        // What the tidy asks for is up to its way to remember.
-        let task = match one.id == TIDY {
-            true => way.tidy(files, one.last.unwrap_or_default()),
-            false => one.task.clone(),
-        };
-        let _ = write!(text, "\n## {}\n\n{task}\n", one.title);
+        let _ = write!(text, "\n## {}\n\n{}\n", one.title, one.task);
+        if let Some(last) = one.last {
+            let _ = write!(text, "\nThe last time was {}.\n", clock::at(last));
+        }
         let planned = one
             .next
             .filter(|next| now() - next > 15 * 60)
             .map(clock::at);
-        if let Some(planned) = planned.filter(|_| one.id != TIDY) {
+        if let Some(planned) = planned {
             let _ = write!(
                 text,
                 "\nThis was planned for {planned}, but you couldn't wake up then.\n"
             );
         }
+    }
+    if !due.automations.is_empty() {
+        text.push_str(
+            "\nThis is yours to do now, all of it, with your tools. If one way doesn't work, try \
+             another. Tell the user of a result only once you have it. If you can't get it done, \
+             tell them what's missing, and plan it again if it could work later.\n",
+        );
     }
     if due.automations.is_empty() && due.is_quiet {
         text.push_str(
@@ -1464,4 +1659,25 @@ fn broken(error: anyhow::Error) -> Trouble {
 
 pub fn lock<T>(place: &Mutex<T>) -> MutexGuard<'_, T> {
     place.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_plan_is_to_be_done_and_not_only_told_of() {
+        let at = clock::When::At("2026-12-28T20:00:00Z".into());
+        let plan = clock::Automation::new("Call".into(), "Remind.".into(), at);
+        let mut due = Due {
+            automations: vec![plan],
+            ..Due::default()
+        };
+        assert!(task(&due).contains("yours to do now"));
+
+        // Nothing is asked of it when it only looks around.
+        due.automations.clear();
+        due.is_quiet = true;
+        assert!(!task(&due).contains("yours to do now"));
+    }
 }

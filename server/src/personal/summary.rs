@@ -74,6 +74,27 @@ pub fn after(now: i64, memory: i64) -> (i64, i64) {
     (now + memory - MARGIN, now + memory + MARGIN)
 }
 
+/// Goes back through a conversation from its last item, for as far as [`latest`] has to know it.
+#[derive(Default)]
+pub struct Back {
+    /// The last summary keeps everything from this item on.
+    first: Option<String>,
+}
+
+impl Back {
+    /// Whether anything from before this item still counts.
+    pub fn goes_on(&mut self, item: &Item) -> bool {
+        match &self.first {
+            Some(first) => item.id() != first,
+            None if item.kind() == "compaction" => {
+                self.first = item.body()[KEEPS].as_str().map(str::to_owned);
+                self.first.is_some()
+            }
+            None => true,
+        }
+    }
+}
+
 /// The last summary in a conversation, and everything that still counts.
 pub fn latest(items: &[Item]) -> (Option<&str>, &[Item]) {
     let Some(place) = items.iter().rposition(|item| item.kind() == "compaction") else {
@@ -179,6 +200,46 @@ mod tests {
         items.push(Item::stored(fresh_start("cmp_3", 9)));
         items.push(said("e", 10));
         assert_eq!(found(&items), expect(None, &["e"]));
+    }
+
+    #[test]
+    fn what_came_before_all_that_counts_need_not_be_read() {
+        let mut seed = 7_u32;
+        let mut pick = |most: usize| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 16) as usize % most
+        };
+        let mut unread = 0;
+        for _ in 0..200 {
+            let mut items: Vec<Item> = Vec::new();
+            for n in 0..pick(30) {
+                let (id, before) = (format!("{n}"), pick(n + 2));
+                let one = match pick(6) {
+                    0 => Item::stored(fresh_start(&id, 9)),
+                    // Mostly it keeps something that is there, and else nothing or what is gone.
+                    1 => Item::stored(item(&id, &id, Some(&format!("{before}")), (9, 3))),
+                    2 => Item::stored(item(&id, &id, None, (9, 3))),
+                    _ => said(&id, 10),
+                };
+                items.push(one);
+            }
+            let (mut read, mut back) = (Vec::new(), Back::default());
+            for item in items.iter().rev() {
+                read.push(item.clone());
+                if !back.goes_on(item) {
+                    break;
+                }
+            }
+            read.reverse();
+            let found = |items: &[Item]| {
+                let (summary, rest) = latest(items);
+                let ids: Vec<_> = rest.iter().map(|item| item.id().to_owned()).collect();
+                (summary.map(str::to_owned), ids)
+            };
+            assert_eq!(found(&read), found(&items));
+            unread += items.len() - read.len();
+        }
+        assert!(unread > 1_000, "{unread}");
     }
 
     #[test]

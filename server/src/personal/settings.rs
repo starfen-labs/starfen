@@ -3,14 +3,17 @@
 
 use std::{
     collections::{BTreeMap, HashMap},
-    mem,
+    iter, mem,
     time::Duration,
 };
 
 use serde::{Deserialize, Deserializer, Serialize, de::Error};
 use serde_json::Value;
 
-use super::providers::{Model, prefix};
+use super::{
+    providers::{Model, prefix},
+    scopes::memory::{self, WAYS},
+};
 use crate::{config::patched, objects::Invalid};
 
 /// How much a model can think, from little to much.
@@ -18,9 +21,6 @@ pub const EFFORTS: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhi
 
 /// The least and the most of that which the agent takes by itself.
 const OWN: (&str, &str) = ("low", "high");
-
-/// Words in the names of models that are made to be quick.
-const SMALL: [&str; 7] = ["flash", "haiku", "lite", "luna", "mini", "nano", "small"];
 
 /// The most minutes that a model may be silent. That's a day.
 const LONGEST: i64 = 24 * 60;
@@ -53,9 +53,13 @@ pub struct Settings {
     /// For how many minutes a model may be silent, before it begins to answer and between two parts
     /// of its answer. After that, whoever is next in the line takes over.
     pub patience: i64,
-    /// The ID of the computer that's its own. Without that, it's the first one there is.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// The ID of the computer that's its own. Without that, it has none, and never takes one that's
+    /// there. This is always written, so a file without it is from before computers were anyone's.
     pub computer: Option<String>,
+    /// The ID of the way that it remembers in. Without that, the user didn't choose one yet, and it's
+    /// the usual one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memory: Option<String>,
     /// The names of the sources, by their IDs. Those are only known while Starfen runs, and never
     /// kept in here.
     #[serde(skip)]
@@ -125,6 +129,7 @@ impl Default for Settings {
             fast: Vec::new(),
             patience: 10,
             computer: None,
+            memory: None,
             sources: BTreeMap::new(),
         }
     }
@@ -188,7 +193,7 @@ impl Settings {
                 return Err(invalid(message));
             }
         }
-        new.fill(&[], false);
+        new.fill(false);
         new.check()
     }
 
@@ -208,6 +213,10 @@ impl Settings {
         if !(1..=LONGEST).contains(&self.patience) {
             return invalid(format!("'patience' is from 1 to {LONGEST} minutes."));
         }
+        if memory::way(self.memory.as_deref()).is_none() {
+            let ways: Vec<_> = WAYS.iter().map(|way| way.id()).collect();
+            return invalid(format!("'memory' is one of {}.", ways.join(", ")));
+        }
         Ok(self)
     }
 
@@ -216,8 +225,8 @@ impl Settings {
         Duration::from_secs(self.patience.unsigned_abs().saturating_mul(60))
     }
 
-    /// Takes in the models each place has now, the best first. A `new` place brings its best one,
-    /// and the very first also a light one. What the user took out stays out.
+    /// Takes in the models each place has now. A `new` place brings the one that it begins with, and so
+    /// does the very first. Where nobody says which one that is, the user picks. What they took out stays out.
     pub fn take_in(&mut self, places: &[Offer], new: Option<&str>) {
         let of = |place: &str| {
             let found = places.iter().find(|(id, _)| id == place);
@@ -232,7 +241,8 @@ impl Settings {
         }
         let is_there = |one: &Entry| {
             let models = of(&one.provider).unwrap_or_default();
-            models.is_empty() || models.iter().any(|model| model.id == one.model)
+            let mut offered = models.iter().filter(|model| model.is_offered());
+            models.is_empty() || offered.any(|model| model.id == one.model)
         };
         // With its place, a model is gone too.
         let mut known = mem::take(&mut self.models);
@@ -245,29 +255,24 @@ impl Settings {
         let mut renamed = HashMap::new();
         for one in others {
             let models = of(&one.provider).unwrap_or_default();
-            let is_only_fast = self.fast.contains(&one.id) && !self.strong.contains(&one.id);
-            let light = models.iter().find(|model| is_light(&model.id));
-            let light = light.filter(|_| is_only_fast || is_light(&one.model));
-            let same = models.iter().find(|model| model.id == one.model);
             let unknown = Model {
                 id: one.model.clone(),
-                name: one.model,
+                name: one.model.clone(),
                 ..Model::default()
             };
-            let model = same.or(light).or(models.first()).unwrap_or(&unknown);
-            renamed.insert(one.id, self.add(&one.provider, model));
+            let next = match models.is_empty() {
+                true => Some(&unknown),
+                false => after(&one.model, models),
+            };
+            if let Some(next) = next {
+                renamed.insert(one.id, self.add(&one.provider, next));
+            }
         }
         for (place, models) in places {
-            let Some(best) = models.first() else { continue };
-            let is_first = self.models.is_empty();
             let has_one = self.models.iter().any(|one| one.provider == *place);
-            if !is_first && (has_one || new != Some(place)) {
-                continue;
-            }
-            self.add(place, best);
-            let light = models.iter().find(|model| is_light(&model.id));
-            if let Some(light) = light.filter(|_| is_first) {
-                self.add(place, light);
+            let is_due = self.models.is_empty() || (new == Some(place) && !has_one);
+            if let Some(first) = first(models).filter(|_| is_due) {
+                self.add(place, first);
             }
         }
         for line in [&mut self.strong, &mut self.fast] {
@@ -280,7 +285,7 @@ impl Settings {
             }
             *line = ids;
         }
-        self.fill(places, is_from_before);
+        self.fill(is_from_before);
     }
 
     /// Put a model into the list, if it isn't there yet. Returns its ID.
@@ -323,39 +328,24 @@ impl Settings {
         }
     }
 
-    /// Fills a line the user didn't: the best, the next best of its place, and the best of another.
-    /// The fast line only takes light ones. `anew` also fills a line that only has its first one.
-    fn fill(&mut self, places: &[Offer], anew: bool) {
-        let rank = |one: &&Entry| {
-            let models = places.iter().find(|(id, _)| *id == one.provider);
-            let mut models = models.into_iter().flat_map(|(_, models)| models);
-            let rank = models.position(|model| model.id == one.model);
-            (is_light(&one.model), rank.unwrap_or(usize::MAX))
-        };
-        let line = |first: Option<&String>, instead: Option<&String>, is_fast: bool| {
-            let mut all: Vec<_> = self.models.iter().collect();
-            all.retain(|one| !is_fast || is_light(&one.model));
-            all.sort_by_key(rank);
-            let named = |id: Option<&String>| self.model(id?);
-            let first = named(first).or(all.first().copied()).or(named(instead));
-            let Some(first) = first else {
-                return Vec::new();
-            };
-            let mut same = all.iter().filter(|one| one.provider == first.provider);
-            let same = same.find(|one| one.id != first.id);
-            let other = all.iter().find(|one| one.provider != first.provider);
-            let line = [Some(&first), same, other].into_iter().flatten();
-            line.map(|one| one.id.clone()).collect::<Vec<_>>()
-        };
-        let strong = match anew || self.strong.is_empty() {
-            true => line(self.strong.first(), None, false),
-            false => self.strong.clone(),
-        };
-        let fast = match anew || self.fast.is_empty() {
-            true => line(self.fast.first(), strong.first(), true),
-            false => self.fast.clone(),
-        };
-        (self.strong, self.fast) = (strong, fast);
+    /// Fills a line the user didn't: the first in the list, another one of its place, and one of another
+    /// place. The fast line begins as the strong one. `anew` is for one that only has its first model.
+    fn fill(&mut self, anew: bool) {
+        if anew || self.strong.is_empty() {
+            let named = self.strong.first().and_then(|id| self.model(id));
+            let first = named.or(self.models.first());
+            let line = first.map(|first| {
+                let others = || self.models.iter().filter(|one| one.id != first.id);
+                let same = others().find(|one| one.provider == first.provider);
+                let other = others().find(|one| one.provider != first.provider);
+                let line = [Some(first), same, other].into_iter().flatten();
+                line.map(|one| one.id.clone()).collect()
+            });
+            self.strong = line.unwrap_or_default();
+        }
+        if self.fast.is_empty() {
+            self.fast.clone_from(&self.strong);
+        }
     }
 
     /// Who answers, and who takes over, in this order. `called` is a model, or one of the lines, and
@@ -463,15 +453,26 @@ impl Settings {
 /// The ID of a place, and the models that it has. There are none if nobody knows them.
 pub type Offer = (String, Vec<Model>);
 
+/// The model that a place begins with, if it says that, or has no other.
+fn first(models: &[Model]) -> Option<&Model> {
+    let mut offered = models.iter().filter(|model| model.is_offered());
+    let only = offered.next().filter(|_| offered.next().is_none());
+    models.iter().find(|model| model.is_default).or(only)
+}
+
+/// Who takes the place of a model: itself if it's still offered, whoever its place says, or else the
+/// one that the place begins with.
+fn after<'a>(model: &str, models: &'a [Model]) -> Option<&'a Model> {
+    let find = |id: &str| models.iter().find(|model| model.id == id);
+    let line = iter::successors(find(model), |old| find(old.next.as_deref()?));
+    // Two that name each other would never come to an end.
+    let next = line.take(models.len()).find(|model| model.is_offered());
+    next.or(first(models))
+}
+
 /// How Starfen knows a model: its provider, and what that calls it.
 fn key(provider: &str, model: &str) -> String {
     format!("{provider}/{model}")
-}
-
-/// Whether a model is made to be quick.
-fn is_light(model: &str) -> bool {
-    let mut words = model.split(|letter: char| !letter.is_alphanumeric());
-    words.any(|word| SMALL.contains(&word))
 }
 
 /// Its place in [`EFFORTS`].
@@ -573,33 +574,53 @@ mod tests {
         format!("{place}/{}", model(role))
     }
 
-    /// What ChatGPT has: the strong one, one with a name, a light one and an old one.
-    fn chatgpt() -> [&'static str; 4] {
-        ["strong", "named", "fast", "old"].map(model)
+    /// The same place, which says that it begins with this one.
+    fn begins(mut place: Offer, first: &str) -> Offer {
+        for model in &mut place.1 {
+            model.is_default = model.id == first;
+        }
+        place
+    }
+
+    /// What ChatGPT has: the strong one that it begins with, one with a name, a light one and an old
+    /// one.
+    fn chatgpt() -> Offer {
+        let models = ["strong", "named", "fast", "old"].map(model);
+        begins(place("chatgpt", &models), model("strong"))
+    }
+
+    /// The settings once the user also picked this model of a place.
+    fn picked(settings: &Settings, place: &str, role: &str) -> Settings {
+        let mut models: Vec<_> = settings.models.iter().map(|one| json!(one)).collect();
+        let name = model(role).to_uppercase();
+        models.push(
+            json!({ "id": at(place, role), "name": name, "provider": place, "model": model(role) }),
+        );
+        settings.patch(json!({ "models": models })).unwrap()
     }
 
     #[test]
-    fn a_place_brings_its_best_model() {
+    fn a_place_brings_the_model_that_it_begins_with() {
         let mut settings = Settings::default();
         settings.take_in(&[place("chatgpt", &[])], None);
         assert!(settings.models.is_empty() && settings.strong.is_empty());
 
-        // The first one also has to have something light.
-        let mut places = vec![place("chatgpt", &chatgpt())];
+        // It's for everything, until the user picks another one for what it does by itself.
+        let mut places = vec![chatgpt()];
         settings.take_in(&places, None);
+        let big = [at("chatgpt", "strong")];
+        assert_eq!(ids(&settings), big);
         assert_eq!(
-            ids(&settings),
-            [at("chatgpt", "strong"), at("chatgpt", "fast")]
+            (&settings.strong[..], &settings.fast[..]),
+            (&big[..], &big[..])
         );
-        assert_eq!(settings.strong, ids(&settings));
-        assert_eq!(settings.fast, [at("chatgpt", "fast")]);
 
         // Later ones leave the lines alone. Each model keeps its own name, and only where two are
         // called the same, or like a line, their provider comes first.
         let local = model("local");
         for new in [
-            place("prov_1", &[local, model("local_fast")]),
-            place("prov_2", &["fast", model("fast")]),
+            place("prov_1", &[local]),
+            begins(place("prov_2", &[model("strong"), "fast"]), "fast"),
             place("prov_3", &[local]),
         ] {
             places.push(new.clone());
@@ -607,7 +628,6 @@ mod tests {
         }
         let all = [
             at("chatgpt", "strong"),
-            at("chatgpt", "fast"),
             at("prov_1", "local"),
             "prov_2/fast".into(),
             at("prov_3", "local"),
@@ -616,64 +636,122 @@ mod tests {
         settings.sources = sources(&[("prov_1", "Ollama"), ("prov_3", "Home GPU")]);
         let called = [
             model("strong").into(),
-            model("fast").into(),
             at("ollama", "local"),
             "prov_2/fast".into(),
             at("home-gpu", "local"),
         ];
         assert_eq!(handles(&settings), called);
-        assert_eq!(settings.models[2].name, local.to_uppercase());
-        assert_eq!(settings.strong.len() + settings.fast.len(), 3);
+        assert_eq!(settings.models[1].name, local.to_uppercase());
+        assert_eq!(
+            (&settings.strong[..], &settings.fast[..]),
+            (&big[..], &big[..])
+        );
 
         // If it's gone, its models are gone too, and others have to do it.
         places.remove(0);
         settings.take_in(&places, None);
-        assert_eq!(ids(&settings), all[2..]);
-        assert_eq!(
-            settings.strong,
-            [at("prov_1", "local"), "prov_2/fast".into()]
-        );
-        assert_eq!(settings.fast, [at("prov_1", "local")]);
+        assert_eq!(ids(&settings), all[1..]);
+        assert_eq!(settings.strong, all[1..3]);
+        assert_eq!(settings.fast, settings.strong);
 
         // A place that nobody knows anything about stays as it is.
         settings.take_in(&[place("prov_1", &[]), place("prov_2", &[])], None);
-        assert_eq!(ids(&settings), all[2..4]);
+        assert_eq!(ids(&settings), all[1..3]);
     }
 
     #[test]
-    fn a_model_that_is_gone_makes_room_for_another() {
+    fn the_user_picks_where_nobody_says_which_one_comes_first() {
+        // Their names would tell which of them is strong, and which is light. That doesn't count.
+        let several = ["other_fast", "other", "other_strong"].map(model);
+        let places = [place("prov_1", &several)];
         let mut settings = Settings::default();
-        settings.take_in(&[place("chatgpt", &chatgpt())], None);
+        for new in [Some("prov_1"), None] {
+            settings.take_in(&places, new);
+            assert!(settings.models.is_empty() && settings.fast.is_empty());
+        }
+        let mut settings = picked(&settings, "prov_1", "other");
+        let pro = [at("prov_1", "other")];
+        assert_eq!(
+            (&settings.strong[..], &settings.fast[..]),
+            (&pro[..], &pro[..])
+        );
+
+        // Now something else can be for what it does by itself, and it stays like that.
+        settings = picked(&settings, "prov_1", "other_fast");
+        let flash = [at("prov_1", "other_fast")];
+        settings = settings.patch(json!({ "fast": flash })).unwrap();
+        settings.take_in(&places, None);
+        assert_eq!(
+            (&settings.strong[..], &settings.fast[..]),
+            (&pro[..], &flash[..])
+        );
+    }
+
+    #[test]
+    fn a_model_that_is_gone_makes_room_for_the_one_its_place_names() {
+        let mut settings = Settings::default();
+        settings.take_in(&[chatgpt()], None);
+        settings = picked(&settings, "chatgpt", "fast");
         // A client from before gives it an ID of its own. That becomes the usual one.
         let sun =
             json!({ "id": "sun", "name": "", "provider": "chatgpt", "model": model("named") });
         let mut models: Vec<_> = settings.models.iter().map(|one| json!(one)).collect();
         models.push(sun);
         let strong = [at("chatgpt", "strong"), "sun".into()];
-        let patch = json!({ "models": models, "strong": strong });
+        let fast = [at("chatgpt", "fast")];
+        let patch = json!({ "models": models, "strong": strong, "fast": fast });
         let mut settings = settings.patch(patch).unwrap();
         assert_eq!(
             settings.strong,
             [at("chatgpt", "strong"), at("chatgpt", "named")]
         );
 
-        let offer = place("chatgpt", &["newer", "named", "newer_fast"].map(model));
-        settings.take_in(&[offer], None);
+        // The strong one gives way to one that gives way too. Of the light one, there's no word.
+        let all = ["newer", "named", "newer_fast", "strong", "plain"].map(model);
+        let mut offer = begins(place("chatgpt", &all), model("newer"));
+        offer.1[3].next = Some(model("plain").into());
+        offer.1[4].next = Some(model("newer_fast").into());
+        settings.take_in(&[offer.clone()], None);
         let all = [
             at("chatgpt", "named"),
-            at("chatgpt", "newer"),
             at("chatgpt", "newer_fast"),
+            at("chatgpt", "newer"),
         ];
         assert_eq!(ids(&settings), all);
         assert_eq!(
             settings.strong,
+            [at("chatgpt", "newer_fast"), at("chatgpt", "named")]
+        );
+        assert_eq!(settings.fast, [at("chatgpt", "newer")]);
+
+        // Two that only name each other lead nowhere, so it's the one that the place begins with.
+        offer.1[2].next = Some(model("strong").into());
+        settings.take_in(&[offer], None);
+        assert_eq!(
+            ids(&settings),
+            [at("chatgpt", "named"), at("chatgpt", "newer")]
+        );
+        assert_eq!(
+            settings.strong,
             [at("chatgpt", "newer"), at("chatgpt", "named")]
         );
-        assert_eq!(settings.fast, [at("chatgpt", "newer_fast")]);
 
-        // It may have been there already.
-        settings.take_in(&[place("chatgpt", &[model("newer")])], None);
-        assert_eq!(ids(&settings), [at("chatgpt", "newer")]);
+        // Where nobody knows a better one, the next in the line takes over, and then the user picks.
+        let unsaid = place("chatgpt", &["named", "newer_fast"].map(model));
+        settings.take_in(&[unsaid], None);
+        let sun = [at("chatgpt", "named")];
+        assert_eq!(
+            (&settings.strong[..], &settings.fast[..]),
+            (&sun[..], &sun[..])
+        );
+        let unsaid = place("chatgpt", &["newer", "newer_fast"].map(model));
+        settings.take_in(&[unsaid], None);
+        assert!(settings.models.is_empty() && settings.strong.is_empty());
+
+        // The only one that's left needs nobody to say so.
+        settings = picked(&settings, "chatgpt", "newer");
+        settings.take_in(&[place("chatgpt", &[model("newer_fast")])], None);
+        assert_eq!(ids(&settings), [at("chatgpt", "newer_fast")]);
         assert_eq!((settings.strong.len(), settings.fast.len()), (1, 1));
     }
 
@@ -691,7 +769,7 @@ mod tests {
             one("sun", "chatgpt", named),
         ] });
         let places = [
-            place("chatgpt", &chatgpt()),
+            chatgpt(),
             place(
                 "prov_1",
                 &["other_strong", "other", "other_fast"].map(model),
@@ -710,14 +788,11 @@ mod tests {
         assert_eq!(settings.models[0].name, big.to_uppercase());
         let strong = [
             at("chatgpt", "strong"),
-            at("chatgpt", "named"),
-            at("prov_1", "other_strong"),
+            at("chatgpt", "fast"),
+            at("prov_1", "other"),
         ];
         assert_eq!(settings.strong, strong);
-        assert_eq!(
-            settings.fast,
-            [at("prov_1", "other"), at("chatgpt", "fast")]
-        );
+        assert_eq!(settings.fast, [at("prov_1", "other")]);
 
         // It only happens once.
         let now = json!(settings);
@@ -728,11 +803,9 @@ mod tests {
     #[test]
     fn whoever_is_not_in_the_list_never_answers() {
         let mut old = Settings::default();
-        let places = [
-            place("chatgpt", &chatgpt()),
-            place("prov_1", &[model("other")]),
-        ];
+        let places = [chatgpt(), place("prov_1", &[model("other")])];
         old.take_in(&places, Some("prov_1"));
+        let old = picked(&old, "chatgpt", "fast");
         let line = |settings: &Settings, called: &str, usual: &str| -> Vec<String> {
             let line = settings.line(called, usual).into_iter();
             line.map(|one| one.id).collect()
@@ -743,7 +816,7 @@ mod tests {
             at("chatgpt", "fast"),
         );
         let (big, pro, light) = (big.as_str(), pro.as_str(), light.as_str());
-        let new = old.patch(json!({ "strong": [pro, big] }));
+        let new = old.patch(json!({ "strong": [pro, big], "fast": [light] }));
         let new = new.unwrap();
         assert_eq!(line(&new, "strong", "strong"), [pro, big]);
         // The agent calls them by their names.
@@ -792,12 +865,13 @@ mod tests {
     fn models_with_the_same_name_say_where_they_are_from() {
         let (plain, light) = (model("plain"), model("fast"));
         let places = [
-            place("chatgpt", &[plain, light]),
-            place("prov_1", &[plain, model("local")]),
+            begins(place("chatgpt", &[plain, light]), plain),
+            begins(place("prov_1", &[plain, model("local")]), plain),
             place("prov_2", &["fast"]),
         ];
         let mut settings = Settings::default();
         settings.take_in(&places, None);
+        let mut settings = picked(&settings, "chatgpt", "fast");
         settings.take_in(&places, Some("prov_1"));
         settings.take_in(&places, Some("prov_2"));
         let names = [

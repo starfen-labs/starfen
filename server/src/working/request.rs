@@ -6,7 +6,7 @@ use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 
 use super::{
-    agent::{Answer, Ask, Content, Message, Wants},
+    agent::{Answer, Ask, Content, Function, Message, Wants},
     uploads::{FOR_MESSAGES, Uploads},
 };
 use crate::objects::{Invalid, Item, Metadata, here};
@@ -20,8 +20,8 @@ pub struct Request {
     pub metadata: Metadata,
     /// How much to think, from now on.
     pub effort: Option<String>,
-    /// Whether the client offers the function [`Request::ASK_USER`].
-    pub can_choose: bool,
+    /// What the client offers to do itself. [`Request::ASK_USER`] may be one of them.
+    pub functions: Vec<Function>,
     /// Whether it's only a question on the side, which the conversation shouldn't remember.
     pub is_aside: bool,
 }
@@ -77,6 +77,8 @@ struct Approval {
     /// Our own addition: it doesn't have to ask for that again.
     #[serde(default)]
     always: bool,
+    /// One more: what the user changed in the arguments of the call, as in RFC 7396.
+    arguments: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -86,9 +88,20 @@ struct Output {
 }
 
 impl Request {
-    /// The one function a client can offer: let the user choose between answers. Its arguments are
-    /// the agent's questions, and its output is what the user chose.
+    /// The function that every agent has a use for: let the user choose between answers. Its
+    /// arguments are the agent's questions, and its output is what the user chose.
     pub const ASK_USER: &str = "ask_user";
+
+    /// Whether the client does this itself.
+    pub fn offers(&self, function: &str) -> bool {
+        self.functions.iter().any(|one| one.name == function)
+    }
+
+    /// Whether the user wants nothing but to begin afresh. All agents have that command.
+    pub fn begins_afresh(&self) -> bool {
+        let said: Vec<_> = self.input.iter().map(Item::text).collect();
+        matches!(&said[..], [Some(("user", text))] if text.trim() == "/clear")
+    }
 
     /// Files that come as data are kept with the others that the user gave.
     pub fn read(&self, uploads: &Uploads) -> Result<Input> {
@@ -107,12 +120,22 @@ impl Request {
                 "mcp_approval_response" => {
                     let approval: Approval =
                         read(item, "An answer needs 'approval_request_id' and 'approve'.")?;
+                    let change = approval.arguments.filter(|_| approval.approve);
+                    let change = change.map(|text| serde_json::from_str::<Map<_, _>>(&text));
+                    let Ok(change) = change.transpose() else {
+                        return invalid("'arguments' is a JSON object, as text.");
+                    };
+                    let always = approval.always;
                     replies.push(Reply {
                         to: approval.approval_request_id,
-                        what: What::Approval(match (approval.approve, approval.always) {
-                            (true, true) => Answer::Always,
-                            (true, false) => Answer::Yes,
+                        what: What::Approval(match (approval.approve, change) {
                             (false, _) => Answer::No(approval.reason),
+                            (true, Some(input)) => Answer::Changed {
+                                input: Value::Object(input),
+                                always,
+                            },
+                            (true, None) if always => Answer::Always,
+                            (true, None) => Answer::Yes,
                         }),
                     });
                 }
@@ -167,6 +190,33 @@ impl Request {
                 "Without 'store', send a question as text, after earlier ones and their answers.";
             Invalid::new("input", message)
         })
+    }
+}
+
+/// What an item with this answer has besides its type and what it answers, as a client would send it.
+/// `None` if nobody was asked.
+pub fn written(answer: &Answer, wants: &Wants) -> Option<Value> {
+    let output = |of: Value| Some(json!({ "output": of.to_string() }));
+    match (answer, wants) {
+        (Answer::Chose(answers), _) => output(json!({ "answers": answers })),
+        (Answer::No(words), Wants::Choice) => output(json!({ "answers": {}, "reason": words })),
+        (Answer::Yes, _) => Some(json!({ "approve": true })),
+        (Answer::Always, _) => Some(json!({ "approve": true, "always": true })),
+        (Answer::Changed { input, always }, _) => {
+            let arguments = input.to_string();
+            let mut written = json!({ "approve": true, "arguments": arguments });
+            if *always {
+                written["always"] = json!(true);
+            }
+            Some(written)
+        }
+        (Answer::No(None), _) => Some(json!({ "approve": false })),
+        (Answer::No(words), _) => Some(json!({ "approve": false, "reason": words })),
+        (Answer::Undecided(None), _) => Some(json!({ "approve": false, "undecided": true })),
+        (Answer::Undecided(words), _) => {
+            Some(json!({ "approve": false, "undecided": true, "reason": words }))
+        }
+        (Answer::Output(_) | Answer::Unseen, _) => None,
     }
 }
 
@@ -281,10 +331,16 @@ impl Reply {
     /// What to tell the agent. `None` if this doesn't fit what it asked.
     pub fn answer(&self, ask: &Ask) -> Option<Answer> {
         match (&self.what, &ask.wants) {
+            (What::Approval(Answer::Changed { .. }), Wants::Permission { can_change, .. })
+                if !can_change =>
+            {
+                None
+            }
             (What::Approval(answer), Wants::Permission { .. }) => Some(answer.clone()),
             (What::Output(output), Wants::Choice) => {
                 Some(Answer::Chose(choices(&ask.input, output)))
             }
+            (What::Output(output), Wants::Output) => Some(Answer::Output(output.clone())),
             _ => None,
         }
     }

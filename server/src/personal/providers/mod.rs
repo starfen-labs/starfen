@@ -69,8 +69,6 @@ pub struct Providers {
     anthropic: String,
     folder: PathBuf,
     http: Client,
-    /// For servers that signed their certificate themselves.
-    lax: Client,
     state: Mutex<State>,
     /// Only for as long as Starfen runs. After that, everyone is worth a try.
     rests: Arc<Mutex<Rests>>,
@@ -97,9 +95,6 @@ pub struct Place {
     /// Empty for a ChatGPT account.
     #[serde(default)]
     pub url: String,
-    /// It signed its certificate itself.
-    #[serde(default)]
-    pub insecure: bool,
     #[serde(default, skip_serializing_if = "Kind::is_api")]
     pub kind: Kind,
 }
@@ -195,8 +190,10 @@ fn named(name: &str) -> Result<Option<String>, Invalid> {
     Ok(Some(name.to_owned()).filter(|name| !name.is_empty()))
 }
 
-/// Something that can think.
+/// Something that can think. All that's known about it is what its provider says here. New ones come
+/// all the time, so nothing may ever depend on what one is called.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
 pub struct Model {
     pub id: String,
     pub name: String,
@@ -205,6 +202,17 @@ pub struct Model {
     pub efforts: Vec<String>,
     /// How many tokens fit. 0 if that isn't known.
     pub context: u64,
+    /// Whether its provider puts it before all others.
+    pub is_default: bool,
+    /// Who takes its place. With that, its provider doesn't offer it any longer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+}
+
+impl Model {
+    pub fn is_offered(&self) -> bool {
+        self.next.is_none()
+    }
 }
 
 /// Why a model doesn't answer.
@@ -285,8 +293,8 @@ impl Answer {
 impl fmt::Display for Trouble {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         f.write_str(match self {
-            Self::NoModel => "It has no model to think with yet. Choose one beside the talk.",
-            Self::SignedOut => "Sign in to ChatGPT again, beside the talk.",
+            Self::NoModel => "It has no model to think with yet. Give it one first.",
+            Self::SignedOut => "It's signed out of ChatGPT. Sign in again first.",
             Self::UsedUp(reason, Some(remedy)) | Self::NoCredit(reason, Some(remedy)) => {
                 return write!(f, "{reason}\n{remedy}");
             }
@@ -325,7 +333,6 @@ impl Providers {
                 id: CHATGPT.into(),
                 name: state.free("ChatGPT", CHATGPT),
                 url: String::new(),
-                insecure: false,
                 kind: Kind::ChatGpt,
             };
             state.places.insert(0, first);
@@ -335,7 +342,6 @@ impl Providers {
             anthropic: sources.anthropic,
             folder: folder.into(),
             http: client().build()?,
-            lax: client().danger_accept_invalid_certs(true).build()?,
             state: Mutex::new(state),
             rests: Arc::default(),
             renewing: AsyncMutex::default(),
@@ -348,8 +354,12 @@ impl Providers {
         let state = self.lock();
         let show = |place: &Place| {
             let id = &place.id;
+            let offered = |models: &Vec<Model>| -> Vec<Model> {
+                let models = models.iter().filter(|model| model.is_offered());
+                models.cloned().collect()
+            };
             let (models, problem) = match state.models.get(id) {
-                Some(Ok(models)) => (Some(models), None),
+                Some(Ok(models)) => (Some(offered(models)), None),
                 Some(Err(trouble)) => (None, Some(trouble.to_string())),
                 None => (None, None),
             };
@@ -363,7 +373,7 @@ impl Providers {
                 (true, false) => "ready",
                 (true, true) => "failed",
             };
-            let mut shown = json!({ "id": id, "name": place.name, "kind": place.kind, "status": status, "problem": problem, "models": models.cloned().unwrap_or_default() });
+            let mut shown = json!({ "id": id, "name": place.name, "kind": place.kind, "status": status, "problem": problem, "models": models.unwrap_or_default() });
             match place.kind {
                 Kind::ChatGpt => {
                     shown["account"] = json!(account.and_then(|account| account.email.clone()));
@@ -373,7 +383,6 @@ impl Providers {
                 }
                 Kind::Api => {
                     shown["url"] = json!(place.url);
-                    shown["insecure"] = json!(place.insecure);
                     shown["has_key"] = json!(state.secrets.keys.contains_key(id));
                 }
             }
@@ -523,7 +532,7 @@ impl Providers {
     }
 
     /// Add an address, if there are models. `name` and `key` can be empty.
-    pub async fn add(&self, name: &str, url: &str, key: &str, insecure: bool) -> Result<Place> {
+    pub async fn add(&self, name: &str, url: &str, key: &str) -> Result<Place> {
         let invalid = |param, message: String| Err(Invalid::new(param, message).into());
         let name = named(name)?;
         let url = url
@@ -540,7 +549,7 @@ impl Providers {
         };
         let key = Some(key.trim().to_owned()).filter(|key| !key.is_empty());
         let door = |url: &str| Door {
-            client: if insecure { &self.lax } else { &self.http }.clone(),
+            client: self.http.clone(),
             url: url.into(),
             key: key.clone(),
             format: self.speaks(url),
@@ -576,7 +585,6 @@ impl Providers {
             id: new_id("prov"),
             name: state.free(&name, ""),
             url: place,
-            insecure,
             kind: Kind::Api,
         };
         state.places.push(place.clone());
@@ -795,7 +803,6 @@ impl Providers {
                     id: id.clone(),
                     name: state.free("ChatGPT", ""),
                     url: String::new(),
-                    insecure: false,
                     kind: Kind::ChatGpt,
                 };
                 state.places.push(place);
@@ -827,12 +834,7 @@ impl Providers {
         let place = state.place(id);
         let place = place.ok_or(Trouble::NoModel)?;
         Ok(Door {
-            client: if place.insecure {
-                &self.lax
-            } else {
-                &self.http
-            }
-            .clone(),
+            client: self.http.clone(),
             url: place.url.clone(),
             key: state.secrets.keys.get(id).cloned(),
             format: self.speaks(&place.url),

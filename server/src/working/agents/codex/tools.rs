@@ -104,9 +104,7 @@ pub fn call(item: &Value) -> Option<Call> {
 /// What it wants to know once the turn is over: whether a plan is good, or what the user chooses.
 pub fn ask_later(item: &Value) -> Option<Ask> {
     let wants = match item["type"].as_str()? {
-        "plan" => Wants::Permission {
-            always: Some("all edits".into()),
-        },
+        "plan" => Wants::permission(Some("all edits".into())),
         "agentMessage" => Wants::Choice,
         _ => return None,
     };
@@ -162,7 +160,7 @@ pub fn result(item: &Value) -> (String, bool) {
 pub fn ask(method: &str, id: &Value, params: &Value, item: Option<&Value>) -> Option<Ask> {
     let of = |name: &str| text(&params[name]);
     let call = of("itemId");
-    let permission = |always: Option<String>| Wants::Permission { always };
+    let permission = Wants::permission;
     let (tool, input, action, wants) = match method {
         COMMAND => {
             let network = &params["networkApprovalContext"];

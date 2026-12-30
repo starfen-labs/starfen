@@ -1,7 +1,7 @@
 use anyhow::Result;
-use rusqlite::{OptionalExtension, Row, params, params_from_iter};
+use rusqlite::{Row, params, params_from_iter};
 
-use super::Store;
+use super::{Store, change, first};
 use crate::objects::new_id;
 
 const COLUMNS: &str = "id, hash, name, platform, thumbprint, address, source, added_by, created_at, \
@@ -36,7 +36,8 @@ impl Store {
             "INSERT OR IGNORE INTO keys ({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, \
              ?11)"
         );
-        let added = self.db().execute(
+        let added = change(
+            &self.db(),
             &sql,
             params![
                 key.id,
@@ -57,22 +58,22 @@ impl Store {
 
     pub fn key(&self, id: &str) -> Result<Option<Key>> {
         let sql = format!("SELECT {COLUMNS} FROM keys WHERE id = ?1");
-        Ok(self.db().query_row(&sql, [id], read).optional()?)
+        self.read(|db| Ok(first(db, &sql, [id], read)?))
     }
 
     /// All of them, the oldest first.
     pub fn keys(&self) -> Result<Vec<Key>> {
-        let db = self.db();
-        let mut query = db.prepare(&format!("SELECT {COLUMNS} FROM keys ORDER BY seq"))?;
-        let keys = query
-            .query_map([], read)?
-            .collect::<rusqlite::Result<_>>()?;
-        Ok(keys)
+        self.read(|db| {
+            let sql = format!("SELECT {COLUMNS} FROM keys ORDER BY seq");
+            let mut query = db.prepare_cached(&sql)?;
+            let keys = query.query_map([], read)?;
+            Ok(keys.collect::<rusqlite::Result<_>>()?)
+        })
     }
 
     pub fn use_key(&self, id: &str, at: i64) -> Result<()> {
         let sql = "UPDATE keys SET used_at = ?2 WHERE id = ?1";
-        self.db().execute(sql, params![id, at])?;
+        change(&self.db(), sql, params![id, at])?;
         Ok(())
     }
 
@@ -88,8 +89,8 @@ impl Store {
     pub fn server_id(&self) -> Result<String> {
         let mut db = self.db();
         let tx = db.transaction()?;
-        let id = tx.query_row("SELECT id FROM server", [], |row| row.get(0));
-        let id = match id.optional()? {
+        let id = first(&tx, "SELECT id FROM server", [], |row| row.get(0))?;
+        let id = match id {
             Some(id) => id,
             None => {
                 let id = new_id("srv");

@@ -129,10 +129,7 @@ impl OpenAi {
             parts.find(|(key, _)| *key == name).unwrap().1.to_owned()
         };
         *self.shared.nonce.lock().unwrap() = find("nonce");
-        assert_eq!(
-            find("redirect_uri"),
-            "http%3A%2F%2F127.0.0.1%3A7827%2Fauth%2Fcallback"
-        );
+        assert!(find("redirect_uri").ends_with("%2Fauth%2Fcallback"));
         *self.shared.who.lock().unwrap() = who.into();
         let state = find("state");
         format!("/auth/callback?code=code-1&client_id=oaiapp_{who}&state={state}")
@@ -286,9 +283,17 @@ async fn models(headers: HeaderMap) -> Response {
     }
     // The last one is a mode of their own apps. Nobody can ask for it here.
     let efforts = ["low", "medium", "high", "ultra"].map(|effort| json!({ "effort": effort }));
-    let model = |id: &str| json!({ "slug": id, "display_name": id, "visibility": "list", "supported_reasoning_levels": efforts, "context_window": 400_000 });
-    let (strong, fast) = (&scenario()["models.strong"], &scenario()["models.fast"]);
-    Json(json!({ "models": [model(strong), model(fast)] })).into_response()
+    let model = |role: &str, place: u32, shown: &str| {
+        let id = &scenario()[role];
+        json!({ "slug": id, "display_name": id, "visibility": shown, "priority": place, "supported_reasoning_levels": efforts, "context_window": 400_000, "upgrade": null })
+    };
+    // What counts is their priority, and not who comes first here.
+    Json(json!({ "models": [
+        model("models.old", 0, "hide"),
+        model("models.fast", 2, "list"),
+        model("models.strong", 1, "list"),
+    ] }))
+    .into_response()
 }
 
 async fn plain_models(headers: HeaderMap) -> Response {

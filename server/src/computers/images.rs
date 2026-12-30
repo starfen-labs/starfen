@@ -19,11 +19,17 @@ use tokio::{
 };
 use tracing::info;
 
+use super::room::leave_out;
+
 /// Where Debian's own images are. The newest are always there.
 pub const DEBIAN: &str = "https://cloud.debian.org/images/cloud/trixie/latest";
 
 /// How many times in a row nothing may come before it gives up.
 const TRIES: u64 = 5;
+
+/// How long an image stays for the next computer that begins with it, and what's made of it as well.
+/// By then, Debian has a newer one, and what broke off halfway isn't wanted any longer.
+pub const KEPT: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 
 pub struct Image {
     pub id: &'static str,
@@ -120,6 +126,17 @@ impl Images {
         }
     }
 
+    /// Take away those that are too old for another computer.
+    pub async fn tidy(&self) {
+        for path in self.all("", "").await {
+            let changed = fs::metadata(&path).await.and_then(|about| about.modified());
+            let age = changed.ok().and_then(|changed| changed.elapsed().ok());
+            if age.is_some_and(|age| age > KEPT) {
+                let _ = fs::remove_file(path).await;
+            }
+        }
+    }
+
     /// What's here already, the newest first.
     async fn all(&self, begin: &str, end: &str) -> Vec<PathBuf> {
         let mut found = Vec::new();
@@ -152,6 +169,7 @@ impl Images {
     /// Get a file. Some servers break off often, so it goes on where that happened.
     async fn get(&self, from: &str, to: &Path, sum: Option<&str>, tell: impl Fn(u8)) -> Result<()> {
         fs::create_dir_all(&self.folder).await?;
+        leave_out(&self.folder);
         let part = part_of(to);
         let (mut failures, mut version) = (0, None);
         loop {
@@ -250,4 +268,31 @@ async fn sum_up(path: &Path) -> Result<String> {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{fs::File, time::SystemTime};
+
+    use super::*;
+
+    #[tokio::test]
+    async fn an_image_stays_for_the_next_computer_and_not_for_ever() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("images");
+        let images = Images::open(folder.clone(), DEBIAN.into()).unwrap();
+        images.tidy().await; // There may be none at all.
+        std::fs::create_dir(&folder).unwrap();
+        for (name, days) in [
+            ("debian-a.qcow2", 13),
+            ("debian-b.qcow2", 15),
+            ("c.img.part", 15),
+        ] {
+            let then = SystemTime::now() - Duration::from_secs(days * 24 * 60 * 60);
+            let file = File::create(folder.join(name)).unwrap();
+            file.set_modified(then).unwrap();
+        }
+        images.tidy().await;
+        assert_eq!(images.all("", "").await, [folder.join("debian-a.qcow2")]);
+    }
 }

@@ -10,9 +10,9 @@ use tokio::time::sleep;
 use super::{
     anthropic::{self, KEY},
     openai::{OpenAi, account, calls, cut, is_used_up, refuses, says},
-    personal::{ready, say, until},
+    personal::{pick, ready, say, until},
     providers::{add, trouble},
-    server::{Server, filled, folder},
+    server::{Server, filled, folder, id},
 };
 
 /// Only who took over from whom, and what was said. A model is known by its provider and its own
@@ -54,6 +54,13 @@ async fn set(server: &Server, settings: Value) {
     let body = json!({ "settings": settings });
     let (status, agent) = server.post("/v1/models/personal", body).await;
     assert_eq!(status, StatusCode::OK, "{agent}");
+}
+
+/// The user adds Anthropic, and picks its strong model.
+async fn add_claude(openai: &OpenAi, server: &Server) {
+    let (status, provider) = add(openai, server, KEY).await;
+    assert_eq!(status, StatusCode::OK, "{provider}");
+    pick(server, id(&provider), &["anthropic.strong"]).await;
 }
 
 #[tokio::test]
@@ -130,8 +137,7 @@ async fn the_next_one_takes_over_until_the_first_one_is_back() {
 #[tokio::test]
 async fn another_place_takes_over_if_one_has_nothing_left() {
     let (openai, server) = ready().await;
-    let (status, provider) = add(&openai, &server, KEY).await;
-    assert_eq!(status, StatusCode::OK, "{provider}");
+    add_claude(&openai, &server).await;
     let claude = &openai.anthropic;
 
     // It may be used now, but it only takes over if the user wants that.
@@ -264,7 +270,7 @@ async fn it_is_the_same_whoever_chose_the_model() {
 #[tokio::test]
 async fn how_long_someone_rests_depends_on_what_is_wrong() {
     let (openai, server) = ready().await;
-    add(&openai, &server, KEY).await;
+    add_claude(&openai, &server).await;
     let claude = &openai.anthropic;
 
     // Nobody knows what this is, so it's only for this one time. It was asked once more before,
@@ -354,7 +360,7 @@ async fn nobody_says_again_what_was_already_there() {
 #[tokio::test]
 async fn whoever_the_user_took_out_stays_out() {
     let (openai, server) = ready().await;
-    add(&openai, &server, KEY).await;
+    add_claude(&openai, &server).await;
     let settings = async |server: &Server| {
         let (_, agent) = server.get("/v1/models/personal").await;
         agent["settings"].clone()
@@ -431,14 +437,11 @@ async fn settings_from_before_keep_what_the_user_chose() {
     let settings = &agent["settings"];
     let strong = json!([
         filled("chatgpt/{models.strong}"),
-        filled("chatgpt/{models.named}"),
-        filled("prov_1/{models.other_strong}")
+        filled("chatgpt/{models.fast}"),
+        filled("prov_1/{models.other}")
     ]);
     assert_eq!(settings["strong"], strong, "{settings:#}");
-    let fast = json!([
-        filled("prov_1/{models.other}"),
-        filled("chatgpt/{models.fast}")
-    ]);
+    let fast = json!([filled("prov_1/{models.other}")]);
     assert_eq!(settings["fast"], fast);
     assert_eq!(settings["effort"], "high");
     let names = agent["models"].as_array().unwrap().iter();

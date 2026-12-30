@@ -35,7 +35,7 @@ pub trait Format: Send + Sync {
     /// What's wrong if it says no.
     fn refused(&self, status: StatusCode, body: &Value) -> Trouble;
 
-    /// The models on its list, the best one first. `None` if this isn't a list.
+    /// The models on its list, in its own order. `None` if this isn't a list.
     fn models(&self, list: &Value) -> Option<Vec<Model>>;
 
     /// For how many seconds it surely still knows what it read.

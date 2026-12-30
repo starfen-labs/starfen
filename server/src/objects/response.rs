@@ -80,6 +80,13 @@ impl Response {
 
     /// The whole object, as the API returns it.
     pub fn to_json(&self) -> Value {
+        let mut whole = self.head();
+        whole["output"] = json!(self.output);
+        whole
+    }
+
+    /// The same without its output, which may be long.
+    pub fn head(&self) -> Value {
         let error = |message| json!({ "code": "server_error", "message": message });
         let steered = (self.status == Status::Steered).then(|| json!({ "reason": "steered" }));
         json!({
@@ -95,7 +102,7 @@ impl Response {
             "conversation": { "id": self.conversation },
             "previous_response_id": self.previous,
             "instructions": null,
-            "output": self.output,
+            "output": [],
             "usage": self.usage.as_ref().map(Usage::to_json),
             "metadata": self.metadata,
             // Agents bring their own tools and settings, so these are always the same.

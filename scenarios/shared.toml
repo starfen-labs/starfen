@@ -11,12 +11,16 @@ old = "gpt-8"
 newer = "gpt-10"
 newer_fast = "gpt-10-mini"
 plain = "gpt-9"
+# One as it was on a day, which looks a little like a key.
+dated = "gpt-9.2-sun-2026-10-01"
 # What another place has, and a computer at home.
 other_strong = "gemini-ultra"
 other = "gemini-pro"
 other_fast = "gemini-flash"
 local = "qwen:32b"
 local_fast = "qwen-mini"
+# Who has the first of them, the way an agent writes that before a model's name.
+maker = "acme"
 
 [anthropic]
 # What Anthropic has, newest first, with the names that its list gives: a light one, the strongest,
@@ -40,6 +44,21 @@ domain = "starfen.example.com"
 # Someone who points a name of theirs at the owner's computer.
 evil = "evil.example"
 
+[app]
+# What an app lets an agent do there, as the app says it.
+look = "Draw how you look here."
+
+[apps]
+# An app that runs agents: what it calls itself, what people call it, and a program inside of it.
+id = "pear-code"
+name = "Pear Code"
+file = "/Applications/Pear Code.app/Contents/Frameworks/Pear Helper.app/Contents/MacOS/Pear Helper"
+# A terminal, with the same.
+terminal = "Hazel"
+terminal_file = "/Applications/Hazel.app/Contents/MacOS/hazel"
+# A program that isn't an app to anyone, although it's in something of that kind.
+runtime = "/Library/Frameworks/Fig.framework/Versions/9/Resources/Fig.app/Contents/MacOS/Fig"
+
 [service]
 # That service: its name, what it tells agents, its tools, and what it says about one of them once
 # it wrote something. It says the last to whoever it doesn't know.
@@ -50,3 +69,12 @@ write_title = "Write a note"
 write = "Write a note."
 write_later = "Write a note, and send it to everyone."
 stranger = "Who are you?"
+
+[update]
+# A version that is said to be out where the pages about updates are tried: how much there is to fetch,
+# what is new in it, and where all of that is told.
+version = "0.2.0"
+megabytes = "118"
+news = ["Devices are windows in a wall of glass", "A change of model or effort counts at once", "Full access needs no new start"]
+changes = "https://updates.example.com/changes"
+site = "https://updates.example.com/download"

@@ -17,6 +17,13 @@ pub const GO: &str = "Implement the plan.";
 /// What it hears if nobody can choose an answer. The user didn't write this either.
 pub const IN_WORDS: &str = "The user can't see choices here. Ask in plain words instead.";
 
+/// What it hears before what the user said, if they didn't decide whether it may do something. It
+/// only knows a no for that.
+pub const UNDECIDED: &str = "The user hasn't decided about what you just asked for, so it didn't \
+                             happen. That's neither a yes nor a no. If it still makes sense after \
+                             what they say here, ask for it again. Nothing that they write is a yes \
+                             to it.";
+
 /// What `/init` stands for.
 const INIT: &str = "Look around in this project, and write a file named AGENTS.md for agents that \
                     will work on it. Say in a few short sections how it's organized, how to build, \
@@ -54,6 +61,13 @@ pub fn write(message: Message, skills: &Value) -> Vec<Value> {
     input
 }
 
+/// The same, if the user said it while Codex waited for them to decide about something.
+pub fn write_undecided(message: Option<Message>, skills: &Value) -> Vec<Value> {
+    let mut input = vec![json!({ "type": "text", "text": UNDECIDED, "text_elements": [] })];
+    input.extend(message.map_or(Vec::new(), |message| write(message, skills)));
+    input
+}
+
 /// A message from the history, the way OpenAI writes them. `None` if the user didn't write it.
 pub fn read(item: &Value) -> Option<Value> {
     let parts = || item["content"].as_array().into_iter().flatten();
@@ -63,7 +77,7 @@ pub fn read(item: &Value) -> Option<Value> {
     while let Some(part) = parts.next() {
         content.push(match part["type"].as_str() {
             Some("text") => match part["text"].as_str().unwrap_or_default() {
-                "" => continue,
+                "" | UNDECIDED => continue,
                 GO | IN_WORDS => return None,
                 INIT => json!({ "type": "input_text", "text": "/init" }),
                 // A file that Starfen gave it. Of a picture, it also saw the picture.

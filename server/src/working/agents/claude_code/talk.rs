@@ -3,6 +3,7 @@
 use std::{
     collections::{HashMap, VecDeque},
     mem,
+    path::{Path, PathBuf},
     time::Duration,
 };
 
@@ -12,13 +13,24 @@ use tokio::{
     time::{Instant, sleep_until},
 };
 
-use super::{info, mode, reader::Reader, text, tools};
+use super::{
+    info, mode,
+    reader::{self, Reader},
+    text, tools,
+};
 use crate::{
     objects::Usage,
     random::random_hex,
     working::{
-        agent::{Answer, Ask, Command, Content, Info, Kind, Message, Reply, Step, Wants},
-        agents::process::{PATIENCE, Process, SILENCE},
+        agent::{
+            Answer, Ask, Command, Content, Info, Kind, Message, Permissions, Reply, Step, Task,
+            TaskKind, Told, Wants, undecided,
+        },
+        agents::{
+            helpers::Helpers,
+            output,
+            process::{PATIENCE, Process, SILENCE},
+        },
     },
 };
 
@@ -36,10 +48,13 @@ pub async fn talk(
     process: Process,
     mut commands: UnboundedReceiver<Command>,
     report: UnboundedSender<Step>,
+    permissions: Permissions,
 ) {
     let mut talk = Talk {
         process,
         report,
+        permissions,
+        modes: HashMap::new(),
         reader: Reader::default(),
         info: Info::default(),
         requests: 0,
@@ -52,6 +67,12 @@ pub async fn talk(
         tells: false,
         look_again: None,
         running: HashMap::new(),
+        behind: HashMap::new(),
+        outputs: HashMap::new(),
+        asked: HashMap::new(),
+        commands: HashMap::new(),
+        tasks: Vec::new(),
+        helpers: Helpers::default(),
     };
     // Stopping it then leaves alone what it does in the background. That can be stopped by itself.
     talk.request(info::FIRST, json!({ "perTaskStopAffordance": true }));
@@ -93,12 +114,16 @@ pub async fn talk(
 }
 
 /// What to do with the answer to a request.
-type Then = Box<dyn FnOnce(&Value) + Send>;
+type Then = Box<dyn FnOnce(&Value, &Info) + Send>;
 
 /// What's going on between Starfen and a running `claude`.
 struct Talk {
     process: Process,
     report: UnboundedSender<Step>,
+    /// How far it may go, as far as it took that.
+    permissions: Permissions,
+    /// What it was asked to take instead and hasn't answered yet, by the IDs of the requests.
+    modes: HashMap<String, Permissions>,
     reader: Reader,
     info: Info,
     /// How many requests it got from Starfen.
@@ -121,6 +146,17 @@ struct Talk {
     look_again: Option<Instant>,
     /// The commands and helpers that it waits for, by the IDs of their calls.
     running: HashMap<String, Running>,
+    /// What it does in the background, by its IDs.
+    behind: HashMap<String, Task>,
+    /// The files that commands in the background write to, by the same IDs.
+    outputs: HashMap<String, PathBuf>,
+    /// The commands of the calls of this turn, and of what went to the background.
+    asked: HashMap<String, String>,
+    commands: HashMap<String, String>,
+    /// What it said last that it does in the background.
+    tasks: Vec<Task>,
+    /// The helpers that it sent off, by their tasks. Their own lines name the call that did that.
+    helpers: Helpers,
 }
 
 /// Something that can go on in the background.
@@ -153,8 +189,7 @@ impl Talk {
                     wants: if tool == tools::ASK {
                         Wants::Choice
                     } else {
-                        let always = describe(&allowances(request));
-                        Wants::Permission { always }
+                        Wants::permission(describe(&allowances(request)))
                     },
                     tool,
                 });
@@ -178,8 +213,94 @@ impl Talk {
                     self.report(Step::Heard(Usage::default()));
                 }
             }
+            Some("system") if line["subtype"] == "task_notification" => self.end_task(line),
+            Some("system") if line["subtype"] == "task_started" => self.begin_task(line),
+            Some("assistant" | "user") if line["parent_tool_use_id"].is_string() => {
+                self.follow(line);
+            }
             _ => self.read(line),
         }
+    }
+
+    /// A task begins. Of a helper, this says what it was asked for, and which call sent it off.
+    fn begin_task(&mut self, line: &Value) {
+        if reader::kind(&line["task_type"]) != Some(TaskKind::Agent) {
+            return;
+        }
+        let (id, call) = (text(&line["task_id"]), text(&line["tool_use_id"]));
+        let asked = line["prompt"].as_str().filter(|asked| !asked.is_empty());
+        self.helpers.begin(&id, &call, asked.map(str::to_owned));
+        // The list can be there first, and an older `claude` doesn't say in it what a task is.
+        if self
+            .tasks
+            .iter()
+            .any(|task| task.id == id && task.kind.is_none())
+        {
+            self.tell_tasks();
+        }
+    }
+
+    /// What a helper says and does. Each of its messages comes whole, with one block or more.
+    fn follow(&mut self, line: &Value) {
+        let (helper, message) = (text(&line["parent_tool_use_id"]), &line["message"]);
+        // What it's told looks like words too: what it was asked for, or that it was stopped.
+        let speaks = line["type"] == "assistant" && message["model"] != "<synthetic>";
+        if speaks && !self.helpers.has(&helper) {
+            // Its words can come before the line that says how it began.
+            self.helpers.begin("", &helper, None);
+        }
+        for block in message["content"].as_array().into_iter().flatten() {
+            let (tool, call) = (text(&block["name"]), text(&block["id"]));
+            match block["type"].as_str() {
+                Some("text") if speaks => self.helpers.says(&helper, &text(&block["text"])),
+                Some("tool_use") if speaks && tool != tools::HIDDEN => {
+                    let action = tools::action(&tool, &block["input"]);
+                    self.helpers.does(&helper, &call, action);
+                }
+                Some("tool_result") => {
+                    let failed = block["is_error"] == true;
+                    self.helpers
+                        .did(&helper, &text(&block["tool_use_id"]), failed);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Something in the background is over.
+    fn end_task(&mut self, line: &Value) {
+        let id = text(&line["task_id"]);
+        let (task, file) = (self.behind.remove(&id), self.outputs.remove(&id));
+        self.commands.remove(&id);
+        let told = self.helpers.end(&id);
+        let is_helper = |task: &Task| task.kind == Some(TaskKind::Agent);
+        if told.is_some() || task.as_ref().is_some_and(is_helper) {
+            // Its last words are what it found. Without any, `claude` says what came of it.
+            let mut told = told.unwrap_or_default();
+            let mut said = ["handback", "summary"].iter();
+            let said = said.find_map(|name| line[*name].as_str().filter(|said| !said.is_empty()));
+            told.output = told.output.or(said.map(str::to_owned));
+            match (task, line["status"].as_str()) {
+                (Some(task), Some("completed")) => self.report(Step::Ended { task, told }),
+                (Some(task), Some("failed")) => {
+                    let output = told.output;
+                    self.report(Step::Broke { task, output });
+                }
+                _ => {}
+            }
+            return;
+        }
+        let Some(task) = task.filter(|_| line["status"] == "failed") else {
+            return;
+        };
+        let report = self.report.clone();
+        tokio::spawn(async move {
+            let output = match file {
+                Some(file) => output::end_of(&file).await,
+                None => None,
+            };
+            let _ = report.send(Step::Broke { task, output });
+        });
     }
 
     fn read(&mut self, line: &Value) {
@@ -189,16 +310,34 @@ impl Talk {
         for step in self.reader.read(line) {
             match step {
                 Step::Began => self.is_busy = true,
+                Step::Permissions(permissions) => self.permissions = permissions,
                 Step::CallReady {
                     ref id, ref action, ..
                 } if matches!(action.kind, Kind::Execute | Kind::Delegate) => {
                     self.running.insert(id.clone(), Running::new());
+                    if action.kind == Kind::Execute {
+                        self.asked.insert(id.clone(), action.about.clone());
+                    }
                 }
-                Step::CallDone { ref id, .. } => {
+                Step::CallDone {
+                    ref id, ref output, ..
+                } => {
                     self.running.remove(id);
+                    let command = self.asked.remove(id);
+                    if let Some((task, file)) = writes_to(output) {
+                        self.outputs.insert(task.clone(), file);
+                        self.commands.extend(command.map(|command| (task, command)));
+                        self.tell_tasks();
+                    }
+                }
+                Step::Background(tasks) => {
+                    self.tasks = tasks;
+                    self.tell_tasks();
+                    continue;
                 }
                 Step::Finished(_) | Step::Failed(_) | Step::Lost => {
                     self.running.clear();
+                    self.asked.clear();
                     while !self.tells && self.unread.pop_front().is_some() {
                         self.report(Step::Heard(Usage::default()));
                     }
@@ -214,11 +353,33 @@ impl Talk {
         }
     }
 
+    /// What it does in the background, with the command of each as far as that's known by now.
+    fn tell_tasks(&mut self) {
+        for task in &mut self.tasks {
+            if let Some(command) = self.commands.get(&task.id) {
+                task.runs(command);
+            }
+            if self.helpers.has(&task.id) {
+                task.kind = task.kind.or(Some(TaskKind::Agent));
+            }
+            self.behind.insert(task.id.clone(), task.clone());
+        }
+        self.report(Step::Background(self.tasks.clone()));
+    }
+
     /// An answer to one of Starfen's requests. Their IDs say what they were.
     fn learn(&mut self, response: &Value) {
         let id = text(&response["request_id"]);
         if let Some(reply) = self.replies.remove(&id) {
-            return reply(response);
+            return reply(response, &self.info);
+        }
+        if let Some(asked) = self.modes.remove(&id) {
+            // It refuses full access where that's turned off. Then it goes on as it was.
+            match response["subtype"] == "success" {
+                true => self.permissions = asked,
+                false => self.report(Step::Permissions(self.permissions)),
+            }
+            return;
         }
         let question = id.rsplit_once('-').map_or("", |(question, _)| question);
         let place = info::AGAIN.iter().position(|again| *again == question);
@@ -258,7 +419,9 @@ impl Talk {
                 }
             }
             Command::SetPermissions(permissions) => {
-                self.request("set_permission_mode", json!({ "mode": mode(permissions) }));
+                let mode = json!({ "mode": mode(permissions) });
+                let id = self.request("set_permission_mode", mode);
+                self.modes.insert(id, permissions);
             }
             Command::SetModel(model) => {
                 let model = model.as_deref().unwrap_or("default");
@@ -276,9 +439,15 @@ impl Talk {
                 let settings = json!({ "permissions": permissions });
                 self.request("apply_flag_settings", json!({ "settings": settings }));
             }
-            Command::AskQuota(reply) => self.ask_for("get_usage", json!({}), reply, |answer| {
-                info::quota(&answer["response"])
-            }),
+            // It tells the new name once it has it, as if the user had changed that in a terminal.
+            Command::SetTitle(title) => {
+                self.request("rename_session", json!({ "title": title }));
+            }
+            Command::AskQuota(reply) => {
+                self.ask_for(info::USAGE, json!({}), reply, |answer, info| {
+                    info::quota(&info.models, &answer["response"])
+                });
+            }
             Command::AskAside {
                 question,
                 before,
@@ -289,7 +458,7 @@ impl Talk {
                     .map(|(question, answer)| json!({ "question": question, "response": answer }));
                 let request =
                     json!({ "question": question, "history": before.collect::<Vec<_>>() });
-                self.ask_for("side_question", request, reply, |answer| {
+                self.ask_for("side_question", request, reply, |answer, _| {
                     result(answer).map(|answer| text(&answer["response"]))
                 });
             }
@@ -299,15 +468,26 @@ impl Talk {
                 reply,
             } => {
                 let request = json!({ "user_message_id": message, "dry_run": only_look });
-                self.ask_for("rewind_files", request, reply, |answer| {
+                self.ask_for("rewind_files", request, reply, |answer, _| {
                     result(answer).and_then(info::changed)
                 });
             }
             Command::StopTask(id) => {
                 self.request("stop_task", json!({ "task_id": id }));
             }
-            // It decides that itself.
-            Command::LetGo(_) => {}
+            Command::AskOutput { task, reply } => {
+                if let Some(told) = self.helpers.told(&task) {
+                    let _ = reply.send(told);
+                } else if let Some(file) = self.outputs.get(&task).cloned() {
+                    tokio::spawn(async move {
+                        if let Some(output) = output::end_of(&file).await {
+                            let _ = reply.send(Told::wrote(output));
+                        }
+                    });
+                }
+            }
+            // It decides that itself, and has the tools it came with.
+            Command::LetGo(_) | Command::Offer(_) => {}
             Command::Stop => self.stop(),
         }
     }
@@ -388,11 +568,11 @@ impl Talk {
         subtype: &str,
         request: Value,
         reply: Reply<T>,
-        read: impl FnOnce(&Value) -> T + Send + 'static,
+        read: impl FnOnce(&Value, &Info) -> T + Send + 'static,
     ) {
         let id = self.request(subtype, request);
-        let pass_on = move |answer: &Value| {
-            let _ = reply.send(read(answer));
+        let pass_on = move |answer: &Value, info: &Info| {
+            let _ = reply.send(read(answer, info));
         };
         self.replies.insert(id, Box::new(pass_on));
     }
@@ -404,6 +584,18 @@ impl Talk {
     fn report(&self, step: Step) {
         let _ = self.report.send(step);
     }
+}
+
+/// The ID of a command that went to the background, and the file that it writes to. `claude` only
+/// says that in words. A file with another name isn't one of those.
+fn writes_to(said: &str) -> Option<(String, PathBuf)> {
+    let (_, about) = said.split_once(" with ID: ")?;
+    let (id, about) = about.split_once(". Output is being written to: ")?;
+    let name = format!("{id}.output");
+    let end = about.find(&name)? + name.len();
+    let path = Path::new(&about[..end]);
+    let is_it = path.is_absolute() && path.file_name().is_some_and(|it| it == &*name);
+    is_it.then(|| (id.into(), path.into()))
 }
 
 /// What's in the answer to a request, or why it couldn't do it.
@@ -478,7 +670,10 @@ fn decision(ask: &str, request: &Value, answer: Answer) -> Value {
             };
             no(format!("The user {did}, and wrote this instead: {words}"))
         }
-        Answer::Unseen => no("The user can't see choices here. Ask in plain words instead.".into()),
+        Answer::Undecided(words) => no(undecided(words.as_deref())),
+        Answer::Changed { .. } | Answer::Unseen | Answer::Output(_) => {
+            no("The user can't see choices here. Ask in plain words instead.".into())
+        }
         Answer::Chose(answers) => {
             input["answers"] = answers;
             json!({ "behavior": "allow", "updatedInput": input })

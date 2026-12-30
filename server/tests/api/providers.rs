@@ -9,7 +9,7 @@ use super::{
     anthropic::{KEY, calls, ends, fails, refuses, says, thinks},
     computers::turn_on,
     openai::{self, OpenAi},
-    personal::{self, say, until},
+    personal::{self, MEMORY, pick, say, until},
     server::{Server, folder, id},
 };
 
@@ -28,7 +28,23 @@ async fn ready() -> (OpenAi, Server) {
     let (status, provider) = add(&openai, &server, KEY).await;
     assert_eq!(status, StatusCode::OK, "{provider}");
     assert!(!provider.to_string().contains(KEY));
+
+    // Nobody says which one to begin with, so the user does. The old one is on its way out.
+    let (_, agent) = server.get("/v1/models/personal").await;
+    assert_eq!(
+        (&agent["ready"], &agent["models"]),
+        (&json!(false), &json!([]))
+    );
+    let offers = provider["models"].as_array().unwrap().iter();
+    let offers: Vec<_> = offers.map(id).collect();
+    let roles = ["light", "top", "strong", "before"].map(|one| format!("anthropic.{one}"));
+    assert_eq!(offers, roles.map(|role| &scenario()[&*role]));
+    let both = ["anthropic.strong", "anthropic.light"];
+    pick(&server, id(&provider), &both).await;
     until(&server, |items| items.len() == 1).await;
+    let both = both.map(|role| &scenario()[role]);
+    let lines = json!({ "settings": { "strong": both, "fast": both[1..] } });
+    server.post("/v1/models/personal", lines).await;
     (openai, server)
 }
 
@@ -90,7 +106,7 @@ async fn it_thinks_with_claude_if_the_user_has_a_key() {
             thinks(&scenario()["thoughts.second"]),
             json!({ "type": "redacted_thinking" }),
             read("USER.md"),
-            read("MEMORY.md"),
+            read(MEMORY),
         ],
         vec![
             thinks(&scenario()["thoughts.third"]),
@@ -211,7 +227,7 @@ async fn it_goes_on_after_it_was_stopped_between_two_calls() {
     let sleep = calls("computer", "run", json!({ "command": "sleep 4" }));
     openai
         .anthropic
-        .answers([vec![read("USER.md"), sleep, read("MEMORY.md")]]);
+        .answers([vec![read("USER.md"), sleep, read(MEMORY)]]);
     let home = server.get("/v1/models/personal").await.1["conversation"].clone();
     let request =
         json!({ "model": "personal", "conversation": home, "input": "Hm.", "background": true });
@@ -229,6 +245,7 @@ async fn it_can_pass_something_on_to_another_model() {
     let (openai, server) = personal::ready().await;
     let (status, provider) = add(&openai, &server, KEY).await;
     assert_eq!(status, StatusCode::OK, "{provider}");
+    pick(&server, id(&provider), &["anthropic.strong"]).await;
     let (_, agent) = server.get("/v1/models/personal").await;
     assert_eq!(
         agent["models"][2]["model"],
@@ -332,7 +349,7 @@ async fn it_knows_what_is_wrong_with_claude() {
             calls("memory", "read", json!({ "file": "USER.md" })),
         ],
         refuses(400, kind, "messages.1.content.0: Invalid `signature`"),
-        vec![calls("memory", "read", json!({ "file": "MEMORY.md" }))],
+        vec![calls("memory", "read", json!({ "file": MEMORY }))],
     ]);
     say(&server, &scenario()["chat.memory_question"]).await;
     let asked = claude.asked();

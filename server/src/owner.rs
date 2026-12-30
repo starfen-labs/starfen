@@ -48,6 +48,14 @@ pub enum Forward {
     Off,
 }
 
+#[derive(Subcommand)]
+pub enum Near {
+    /// Let devices on the network that this computer is on now reach Starfen, unencrypted
+    On,
+    /// Close it again, on every network
+    Off,
+}
+
 const NOT_RUNNING: &str = "Starfen isn't running here. Start it with: starfen serve";
 
 /// The server, through the owner's socket.
@@ -150,10 +158,13 @@ pub async fn pair(
         println!("For a program on this computer. It works once, within a minute.");
         return Ok(());
     }
-    if address.starts_with("http://") {
+    if address.starts_with("http://127.0.0.1") {
         println!("This one is for this computer. For a device elsewhere, say where it reaches");
         println!("this server: starfen pair --at https://…");
         println!("With Tailscale, Starfen sets that up itself. Once: starfen tailscale on");
+    } else if address.starts_with("http://") {
+        println!("This one is for a device on the same network. Nothing encrypts what it sends");
+        println!("there: anyone on that network could read it.");
     }
     println!("Scan it with the new device, or open the link there. It works once, for 5 minutes.");
     println!("Waiting for the device…");
@@ -282,6 +293,48 @@ pub async fn keys(home: &Home, command: Option<Keys>) -> Result<()> {
                 println!("With it went what it let in: {}.", also.join(", "));
             }
         }
+    }
+    Ok(())
+}
+
+/// `starfen network`: whether devices on the local network reach Starfen directly, and switching
+/// that. It says plainly what that costs, as nobody asks first here.
+pub async fn network(home: &Home, command: Option<Near>) -> Result<()> {
+    let server = Server::of(home)?;
+    let machine = match command {
+        None => server.ask(Method::GET, "/v1/machine", None).await?,
+        Some(turn) => {
+            let wanted = json!({ "network": { "on": matches!(turn, Near::On) } });
+            server
+                .ask(Method::POST, "/v1/machine", Some(wanted))
+                .await?
+        }
+    };
+    let near = &machine["network"];
+    match (near["on"].as_bool(), near["address"].as_str()) {
+        (Some(true), Some(address)) => {
+            println!("Devices on this network reach Starfen at {address}");
+            println!("Nothing encrypts what they send: anyone on this network could read it and");
+            println!("take control. Only devices that you paired get in, and on another network");
+            println!("it waits until you run this there too. To close it: starfen network off");
+            println!("To let a device in, run: starfen pair");
+        }
+        (Some(true), None) if near["paused"] == true => {
+            println!("It's on, but not for the network that this computer is on now.");
+            println!("To let this one in too, run: starfen network on");
+        }
+        (Some(true), None) => {
+            println!("It's on, but nothing reaches Starfen on this network right now.");
+        }
+        _ => {
+            println!("Devices on the local network don't reach Starfen directly.");
+            if let Some(here) = near["here"].as_str() {
+                println!("To let them in at {here}, unencrypted, run: starfen network on");
+            }
+        }
+    }
+    if let Some(problem) = near["problem"].as_str() {
+        println!("{problem}");
     }
     Ok(())
 }

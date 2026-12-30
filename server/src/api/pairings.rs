@@ -23,6 +23,7 @@ use super::{
 };
 use crate::{
     keys::{Keys, Pairing, Scopes, Sent},
+    network::Network,
     objects::now,
     tailscale::Tailscale,
 };
@@ -33,7 +34,7 @@ const LONGEST: u64 = 25;
 #[derive(Deserialize)]
 pub struct Wanted {
     /// Where the new device reaches this server, such as `https://mac.example.ts.net`. Without one,
-    /// where the asker did; on this computer, Starfen's Tailscale address, or the last device's.
+    /// where the asker did; on this computer, a way that works now: Tailscale, or the network.
     address: Option<String>,
     /// Allow the device beforehand. Only the owner can, for a program on this computer.
     trusted: Option<bool>,
@@ -46,6 +47,7 @@ pub struct Wanted {
 pub async fn create(
     State(keys): State<Arc<Keys>>,
     State(tailscale): State<Arc<Tailscale>>,
+    State(network): State<Arc<Network>>,
     Extension(via): Extension<Via>,
     Extension(caller): Extension<Caller>,
     Body(wanted): Body<Wanted>,
@@ -53,8 +55,12 @@ pub async fn create(
     let scopes = wanted.scopes.as_deref().map(Scopes::parse).transpose()?;
     let trusted = wanted.trusted == Some(true);
     let is_here = via.address == keys.here() && !trusted;
-    let through = is_here.then(|| tailscale.address()).flatten();
-    let address = wanted.address.or(through);
+    let mut address = wanted.address;
+    if is_here && address.is_none() {
+        // Tailscale first: that address works from anywhere, and what it carries is encrypted.
+        tokio::join!(tailscale.look(), network.look());
+        address = tailscale.address().or_else(|| network.address());
+    }
     let offer = keys.offer(address.as_deref(), &via.address, &caller, trusted, scopes)?;
     let mut pairing = show(&offer.pairing);
     pairing["code"] = json!(offer.code);
@@ -118,7 +124,7 @@ pub struct Claiming {
 }
 
 /// A new device sends the code. It needs no key, but a proof made with the key pair that its key
-/// will be bound to.
+/// will be bound to. Only a browser on the local network has none, and gets a key that isn't.
 pub async fn claim(
     State(keys): State<Arc<Keys>>,
     Extension(via): Extension<Via>,
@@ -131,6 +137,7 @@ pub async fn claim(
         method: "POST",
         url: &url,
         place: &via.place,
+        plain: via.plain,
     };
     let (name, platform) = (
         claiming.name.unwrap_or_default(),
@@ -165,6 +172,7 @@ pub async fn collect(
         method: "POST",
         url: &url,
         place: &via.place,
+        plain: via.plain,
     };
     let seconds = waiting.wait.unwrap_or(0).min(LONGEST);
     let proof = auth::proof(&headers)?;
@@ -188,9 +196,15 @@ pub async fn collect(
 
 fn show(pairing: &Pairing) -> Value {
     let asking = pairing.asking();
-    let device = asking.map(
-        |asking| json!({ "name": asking.name, "platform": asking.platform, "from": asking.source }),
-    );
+    // `bound` says that its key will only work with a key pair that the device keeps to itself.
+    let device = asking.map(|asking| {
+        json!({
+            "name": asking.name,
+            "platform": asking.platform,
+            "from": asking.source,
+            "bound": asking.thumbprint.is_some(),
+        })
+    });
     json!({
         "id": pairing.id,
         "object": "pairing",

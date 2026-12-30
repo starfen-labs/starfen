@@ -1,24 +1,40 @@
 //! Claude Code, through the `claude` the user installed and signed in to; Starfen never sees that
 //! login. One runs per conversation, speaking JSON Lines as Anthropic's Agent SDK does.
 
+mod behind;
+mod elsewhere;
 mod history;
 mod info;
 mod reader;
 mod talk;
 mod tools;
 
-use std::{env, path::PathBuf};
+use std::{
+    collections::HashSet,
+    env,
+    path::PathBuf,
+    sync::{Arc, Mutex, PoisonError},
+};
 
 use anyhow::{Context, Result};
 use futures_util::future::BoxFuture;
 use serde_json::Value;
 use tokio::task::spawn_blocking;
 
-use super::process::{self, Process};
+use super::{
+    process::{self, Process},
+    programs::Programs,
+};
 use crate::{
     objects::Item,
-    working::agent::{About, Agent, Message, Mode, Model, Past, Permissions, Running, Setup},
+    store::{Listing, Page},
+    working::agent::{
+        About, Agent, Elsewhere, Helped, Known, Message, Mode, Model, Notes, Past, Permissions,
+        Quota, Running, Setup,
+    },
 };
+use elsewhere::Looks;
+use history::Readings;
 use talk::talk;
 
 static ABOUT: About = About {
@@ -27,6 +43,8 @@ static ABOUT: About = About {
     name: "Claude Code",
     instructions: "CLAUDE.md",
     resume: "claude --resume",
+    sign_in: "claude auth login",
+    site: "https://claude.com/product/claude-code",
     permissions: &[
         Mode::new(
             Permissions::ApprovalRequired,
@@ -46,6 +64,7 @@ static ABOUT: About = About {
             "It never asks. Use this only where nothing can break.",
         ),
     ],
+    changes_at_once: true,
 };
 
 /// What it calls each of the permissions.
@@ -57,40 +76,70 @@ const MODES: [(Permissions, &str); 5] = [
     (Permissions::FullAccess, "bypassPermissions"),
 ];
 
+/// Says where it keeps its files, if that's not the usual place.
+const FILES: &str = "CLAUDE_CONFIG_DIR";
+
+/// Where the one keeps them that the user runs in a terminal.
+fn usual_files() -> PathBuf {
+    let files = env::var_os(FILES).map(PathBuf::from);
+    files.unwrap_or_else(|| env::home_dir().unwrap_or_default().join(".claude"))
+}
+
 pub struct ClaudeCode {
     program: PathBuf,
     files: PathBuf,
+    looks: Arc<Mutex<Looks>>,
+    readings: Readings,
+    /// To find out where one runs that Starfen didn't start.
+    programs: Arc<Programs>,
+    /// The processes that Starfen started.
+    ours: Arc<Mutex<HashSet<u32>>>,
 }
 
 impl ClaudeCode {
     /// The one the user runs in a terminal.
-    pub fn installed() -> Self {
-        let files = env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from);
-        let default = || env::home_dir().unwrap_or_default().join(".claude");
-        Self::new("claude", files.unwrap_or_else(default))
+    pub fn installed(programs: Arc<Programs>) -> Self {
+        Self::new("claude", usual_files(), programs)
     }
 
     /// `program` is a path, or a name to look up in `PATH` and the usual folders. `files` is the
     /// folder where it keeps its files.
-    pub fn new(program: impl Into<PathBuf>, files: impl Into<PathBuf>) -> Self {
+    pub fn new(
+        program: impl Into<PathBuf>,
+        files: impl Into<PathBuf>,
+        programs: Arc<Programs>,
+    ) -> Self {
         Self {
             program: program.into(),
             files: files.into(),
+            looks: Arc::default(),
+            readings: Readings::default(),
+            programs,
+            ours: Arc::default(),
         }
     }
 
-    /// How it always runs, whatever it's for.
-    fn program(&self) -> tokio::process::Command {
+    /// The program itself, with nothing to do yet.
+    fn itself(&self) -> tokio::process::Command {
         let mut command = tokio::process::Command::new(&self.program);
         // Started from inside Claude Code? Then don't pass on what belongs to that session.
         if env::var_os("CLAUDECODE").is_some() {
             for (name, _) in env::vars_os() {
                 let name = name.to_string_lossy();
-                if name.starts_with("CLAUDE") && name != "CLAUDE_CONFIG_DIR" {
+                if name.starts_with("CLAUDE") && name != FILES {
                     command.env_remove(&*name);
                 }
             }
         }
+        if self.files != usual_files() {
+            command.env(FILES, &self.files);
+        }
+        command
+    }
+
+    /// How it always runs in a conversation, whatever that's for.
+    fn program(&self) -> tokio::process::Command {
+        let mut command = self.itself();
         command
             .args(["-p", "--verbose", "--include-partial-messages"])
             .args(["--input-format", "stream-json"])
@@ -99,10 +148,35 @@ impl ClaudeCode {
         command
     }
 
+    /// `goes_on` says whether someone is at it there right now.
+    fn read_page(
+        &self,
+        session: String,
+        page: Page,
+        goes_on: bool,
+    ) -> BoxFuture<'_, Result<Option<Listing<Item>>>> {
+        let (files, readings) = (self.files.clone(), self.readings.clone());
+        let read = move || readings.page(&files, &session, &page, goes_on);
+        let read = spawn_blocking(read);
+        Box::pin(async { read.await.context("reading the session stopped")? })
+    }
+
+    /// Start one only to look something up.
+    fn visit(&self) -> Result<Process> {
+        let mut command = self.program();
+        command
+            // Only for an answer, the user's hooks and MCP servers don't have to run.
+            .env("CLAUDE_CODE_SAFE_MODE", "1")
+            .current_dir(env::home_dir().unwrap_or_default());
+        Process::start(command)
+    }
+
     fn command(&self, setup: &Setup) -> Result<tokio::process::Command> {
         let mut command = self.program();
         command
             .args(["--permission-mode", mode(setup.permissions)])
+            // Without this, it would take full access only when it starts.
+            .arg("--allow-dangerously-skip-permissions")
             // It keeps a copy of each file before it changes it, as it does in a terminal.
             .env("CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING", "true")
             .current_dir(&setup.workspace);
@@ -149,22 +223,44 @@ impl Agent for ClaudeCode {
         !message.text.starts_with('/')
     }
 
+    fn is_signed_in(&self) -> BoxFuture<'_, Option<bool>> {
+        let mut command = self.itself();
+        command.args(["auth", "status"]);
+        Box::pin(process::says_yes(command))
+    }
+
+    /// What the user told it for everything is in `CLAUDE.md` and in `rules`. What it learns, it
+    /// writes down by itself, for each project.
+    fn notes(&self) -> Vec<Notes> {
+        let told = [self.files.join("CLAUDE.md")];
+        let told = told
+            .into_iter()
+            .chain(Notes::in_folder(&self.files.join("rules")));
+        let projects = history::notes(&self.files);
+        [
+            Notes::new(Known::Instructions, told),
+            Notes::new(Known::Projects, projects),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+
     fn start(&self, setup: Setup) -> Result<Running> {
         let process = Process::start(self.command(&setup)?)?;
+        let mut ours = self.ours.lock().unwrap_or_else(PoisonError::into_inner);
+        ours.extend(process.id());
         let (running, report, commands) = Running::new();
-        tokio::spawn(talk(process, commands, report));
+        tokio::spawn(talk(process, commands, report, setup.permissions));
         Ok(running)
     }
 
     fn models(&self) -> BoxFuture<'_, Result<Vec<Model>>> {
-        Box::pin(async {
-            let mut command = self.program();
-            command
-                // Only for an answer, the user's hooks and MCP servers don't have to run.
-                .env("CLAUDE_CODE_SAFE_MODE", "1")
-                .current_dir(env::home_dir().unwrap_or_default());
-            info::ask_models(Process::start(command)?).await
-        })
+        Box::pin(async { info::ask_models(self.visit()?).await })
+    }
+
+    fn quota(&self) -> BoxFuture<'_, Result<Quota>> {
+        Box::pin(async { info::ask_quota(self.visit()?).await })
     }
 
     // Its files can be long, and reading them must not hold up anything else.
@@ -192,8 +288,43 @@ impl Agent for ClaudeCode {
 
     fn history(&self, session: String, until: Option<String>) -> BoxFuture<'_, Result<Vec<Item>>> {
         let files = self.files.clone();
-        let read = spawn_blocking(move || history::read(&files, &session, until.as_deref()));
+        let read = move || history::read(&files, &session, until.as_deref());
+        let read = spawn_blocking(read);
         Box::pin(async { read.await.context("reading the history stopped")? })
+    }
+
+    fn page(&self, session: String, page: Page) -> BoxFuture<'_, Result<Option<Listing<Item>>>> {
+        self.read_page(session, page, false)
+    }
+
+    fn so_far(&self, session: String, page: Page) -> BoxFuture<'_, Result<Option<Listing<Item>>>> {
+        self.read_page(session, page, true)
+    }
+
+    fn elsewhere(&self) -> BoxFuture<'_, Vec<Elsewhere>> {
+        let (files, looks) = (self.files.clone(), self.looks.clone());
+        let programs = self.programs.clone();
+        let ours = self
+            .ours
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let look = spawn_blocking(move || {
+            let mut looks = looks.lock().unwrap_or_else(PoisonError::into_inner);
+            looks.look(&files, &ours, &programs)
+        });
+        Box::pin(async { look.await.unwrap_or_default() })
+    }
+
+    fn forget_failed(&self, session: &str, task: &str) -> bool {
+        let mut looks = self.looks.lock().unwrap_or_else(PoisonError::into_inner);
+        looks.forget_failed(session, task)
+    }
+
+    fn helped(&self, session: String, helper: String) -> BoxFuture<'_, Result<Option<Helped>>> {
+        let files = self.files.clone();
+        let read = spawn_blocking(move || behind::helped(&files, &session, &helper));
+        Box::pin(async { read.await? })
     }
 }
 

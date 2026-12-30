@@ -110,7 +110,7 @@ impl Scope for Service {
 }
 
 /// The input of a tool, without what makes a provider refuse everything.
-fn simple(input: &Value) -> Value {
+pub(super) fn simple(input: &Value) -> Value {
     let mut input = input.as_object().cloned().unwrap_or_default();
     input.retain(|name, _| !TOO_MUCH.contains(&&**name));
     input.insert("type".into(), json!("object"));
