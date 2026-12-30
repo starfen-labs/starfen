@@ -1,0 +1,11 @@
+#!/bin/sh
+# Runs the tests. Without Xcode, Swift Testing has to be pointed out to the compiler by hand.
+set -eu
+cd "$(dirname "$0")/.."
+frameworks=/Library/Developer/CommandLineTools/Library/Developer/Frameworks
+if [ "$(xcode-select -p)" = /Library/Developer/CommandLineTools ] && [ -d "$frameworks/Testing.framework" ]; then
+  exec swift test --build-path target \
+    -Xswiftc "-F$frameworks" -Xlinker "-F$frameworks" -Xlinker -rpath -Xlinker "$frameworks" \
+    -Xswiftc -Xfrontend -Xswiftc -disable-cross-import-overlays "$@"
+fi
+exec swift test --build-path target "$@"
