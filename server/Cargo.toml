@@ -16,8 +16,20 @@ test = false
 doc = false
 
 [[bin]]
+name = "stand-in-codex"
+path = "tests/stand-ins/codex.rs"
+test = false
+doc = false
+
+[[bin]]
 name = "stand-in-lima"
 path = "tests/stand-ins/lima.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "stand-in-opencode"
+path = "tests/stand-ins/opencode.rs"
 test = false
 doc = false
 
@@ -41,28 +53,35 @@ base64 = "0.23"
 clap = { version = "4", features = ["derive", "env"] }
 cronexpr = "2"
 flate2 = "1"
+foldhash = "0.2"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 getrandom = "0.4"
 httpdate = "1"
 jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 jsonwebtoken = { version = "12", default-features = false, features = ["aws_lc_rs"] }
 lopdf = { version = "0.48", default-features = false }
+memchr = "2"
 percent-encoding = "2"
 png = "0.18"
 qrcode = { version = "0.15", default-features = false, features = ["std"] }
-reqwest = { version = "0.13", default-features = false, features = ["form", "gzip", "http2", "json", "rustls", "system-proxy"] }
+reqwest = { version = "0.13", default-features = false, features = ["form", "gzip", "http2", "json", "query", "rustls", "system-proxy"] }
 rmcp = { version = "3.15", default-features = false, features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest"] }
 rusqlite = { version = "0.44", features = ["bundled", "serde_json"] }
-rustix = { version = "1", features = ["fs", "process", "system"] }
+rustix = { version = "1", features = ["fs", "net", "process", "system"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order"] }
+serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
 sha2 = "0.11"
 shlex = "2"
 subtle = "2"
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 tower-http = { version = "0.7", default-features = false, features = ["fs"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["ansi", "fmt"] }
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+nix = { version = "0.32", default-features = false, features = ["fs"] }
 
 [dev-dependencies]
 http-body-util = "0.1"
@@ -74,6 +93,23 @@ tower = { version = "0.5", features = ["util"] }
 [lints.rust]
 unsafe_code = "forbid"
 
+# `cargo run` is how people use it too, and this makes most answers three times as fast.
+[profile.dev]
+opt-level = 1
+
 # Pictures and checksums take far too long without this, also while developing.
 [profile.dev.package."*"]
 opt-level = 2
+
+# Tests are built more often than they run.
+[profile.test]
+opt-level = 0
+
+# With all of it in one piece, it's quicker and a quarter smaller. That takes a minute or two more.
+[profile.release]
+codegen-units = 1
+# Looked at as one piece, it's 7% smaller than piece by piece, and as quick. Built for size
+# (`opt-level = "s"`) it would be a third smaller, but searching takes twice as long.
+lto = "fat"
+# The names of what's inside take a sixth of the room. A panic still says in which line it was.
+strip = true

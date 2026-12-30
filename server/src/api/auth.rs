@@ -108,6 +108,7 @@ pub fn who(
             method: method.as_str(),
             url: &url,
             place: &via.place,
+            plain: via.plain,
         },
     };
     Ok(keys.check(&shown)?)

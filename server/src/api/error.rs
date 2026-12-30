@@ -15,7 +15,7 @@ use tracing::error;
 
 use crate::{
     keys::{Beyond, Refusal},
-    objects::Invalid,
+    objects::{Changed, Invalid},
 };
 
 #[derive(Debug)]
@@ -97,6 +97,11 @@ impl Error {
         Self::new(StatusCode::MISDIRECTED_REQUEST, message)
     }
 
+    #[cfg(test)]
+    pub fn said(&self) -> &str {
+        &self.message
+    }
+
     /// No key, or none that's good. `flaw` is what's wrong, in the words of RFC 6750 and 9449.
     fn unauthorized(code: &'static str, flaw: Option<&str>, message: impl Into<String>) -> Self {
         let flaw = flaw.map(|flaw| format!(r#"error="{flaw}", "#));
@@ -136,6 +141,8 @@ impl From<Refusal> for Error {
             Refusal::Proof(flaw) => {
                 Self::unauthorized("invalid_dpop_proof", Some("invalid_dpop_proof"), flaw)
             }
+            // The key is a good one, so it's told plainly: only pairing again helps.
+            Refusal::Way(flaw) => Self::unauthorized("invalid_api_key", None, flaw),
             Refusal::WrongCode => Self {
                 code: Some("invalid_pairing_code"),
                 ..Self::forbidden("This code isn't good: it's wrong, used already, or too old.")
@@ -204,6 +211,10 @@ impl From<anyhow::Error> for Error {
         };
         let error = match error.downcast::<Beyond>() {
             Ok(beyond) => return Self::beyond(&beyond.0.to_string(), beyond.to_string()),
+            Err(error) => error,
+        };
+        let error = match error.downcast::<Changed>() {
+            Ok(changed) => return Self::conflict(changed.to_string()),
             Err(error) => error,
         };
         error!("{error:#}");

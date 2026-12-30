@@ -33,6 +33,7 @@ use crate::{
         scope::{self, Area, Level},
     },
     objects::Invalid,
+    personal::{self, Personal},
     working::Working,
 };
 
@@ -53,14 +54,32 @@ pub struct New {
     image: Option<String>,
     /// What should be different from what new ones get: `cpus`, `memory_gb`, or `disk_gb`.
     size: Option<Value>,
+    /// Whose own it is from then on: `personal`. Without that, it's nobody's, and no agent uses it.
+    agent: Option<String>,
 }
 
 /// Make a computer and start it. This answers at once, and the computer tells how far it is.
 pub async fn create(
     State(computers): State<Arc<Computers>>,
+    State(personal): State<Arc<Personal>>,
+    Extension(caller): Extension<Caller>,
     Body(new): Body<New>,
 ) -> Result<Json<Value>> {
-    let computer = computers.create(new.name.as_deref(), new.image.as_deref(), new.size)?;
+    let (name, image) = (new.name.as_deref(), new.image.as_deref());
+    let computer = match new.agent.as_deref() {
+        None => computers.create(name, image, new.size)?,
+        Some(personal::ID) => {
+            // Which one is its own is one of its settings, so this takes what changing those takes.
+            if !caller.scopes.allow(Area::Settings, Level::Manage) {
+                return Err(Error::scope(&scope::written(Area::Settings, Level::Manage)));
+            }
+            personal.make_computer(name, image, new.size)?
+        }
+        Some(other) => {
+            let message = format!("'{other}' can't have a computer. Only `personal` can.");
+            return Err(Invalid::new("agent", message).into());
+        }
+    };
     Ok(Json(computers.show(&computer)))
 }
 

@@ -3,10 +3,9 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 
 /// One event in the stream of a response.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Event {
-    pub kind: &'static str,
-    /// The whole event as JSON, including its kind.
+    /// All of it as JSON, in one line. Its kind comes first.
     pub data: Arc<str>,
 }
 
@@ -18,6 +17,11 @@ impl Event {
             body.append(&mut fields);
         }
         let data = body.to_string().into();
-        Self { kind, data }
+        Self { data }
+    }
+
+    pub fn kind(&self) -> &str {
+        let mut parts = self.data.split('"');
+        parts.nth(3).unwrap_or_default()
     }
 }

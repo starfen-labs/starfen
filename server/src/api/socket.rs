@@ -13,11 +13,16 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 use axum::serve::Listener;
+use rustix::net::sockopt::set_socket_send_buffer_size;
 use tokio::{
     net::{UnixListener, UnixStream, unix::SocketAddr},
     time::sleep,
 };
 use tracing::warn;
+
+/// How much of an answer the system takes at once. By itself a Mac only takes 8 KB, and of a longer
+/// one the client has to read each part before the next one can go out.
+const ROOM: usize = 1 << 20;
 
 pub struct Owners {
     listener: UnixListener,
@@ -60,7 +65,11 @@ impl Listener for Owners {
                     // The folder and the file keep others out already. This is for the day that
                     // someone changes those.
                     match stream.peer_cred().map(|peer| peer.uid()) {
-                        Ok(user) if user == self.user => return (stream, address),
+                        Ok(user) if user == self.user => {
+                            // Without that, it's only slower.
+                            let _ = set_socket_send_buffer_size(&stream, ROOM);
+                            return (stream, address);
+                        }
                         Ok(_) => warn!("another user tried the owner's socket"),
                         // Someone who only looked whether a server is here, and left again: a
                         // second `starfen serve`. Nobody is let in without being known.

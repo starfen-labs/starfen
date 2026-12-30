@@ -3,8 +3,10 @@
 use std::{
     env, fs,
     io::{self, Write},
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
+    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
+    sync::{Mutex, PoisonError},
+    time::{Duration, SystemTime},
 };
 
 use anyhow::{Context, Result};
@@ -114,6 +116,67 @@ pub fn load<T: Default + DeserializeOwned>(path: &Path) -> Result<T> {
     serde_json::from_str(&text).with_context(|| format!("can't understand {}", path.display()))
 }
 
+/// A file with data that's needed all the time. People can write it by hand too, so it's read again
+/// as soon as it's another one than the last time.
+pub struct Kept<T> {
+    path: PathBuf,
+    last: Mutex<Option<(Mark, T)>>,
+}
+
+/// What's different whenever a file is: which one it is, how long, and when it changed. A folder has
+/// another one once something in it came, went, or got another name.
+pub type Mark = ([u64; 3], [i64; 4]);
+
+/// Two changes that come sooner after each other may have the same time.
+const SOON: Duration = Duration::from_secs(2);
+
+impl<T: Clone + Default + DeserializeOwned> Kept<T> {
+    pub fn new(path: PathBuf) -> Self {
+        let last = Mutex::default();
+        Self { path, last }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn load(&self) -> Result<T> {
+        self.load_at(SystemTime::now())
+    }
+
+    fn load_at(&self, now: SystemTime) -> Result<T> {
+        let mark = mark(&self.path, now);
+        let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
+        if let (Some(mark), Some((known, data))) = (&mark, &*last)
+            && mark == known
+        {
+            return Ok(data.clone());
+        }
+        let data: T = load(&self.path)?;
+        *last = mark.map(|mark| (mark, data.clone()));
+        Ok(data)
+    }
+}
+
+/// `None` if there's no way to tell, because the file isn't there, or it has only just changed.
+pub fn mark(path: &Path, now: SystemTime) -> Option<Mark> {
+    let about = fs::metadata(path).ok()?;
+    let changed = Duration::new(
+        about.ctime().try_into().ok()?,
+        about.ctime_nsec().try_into().ok()?,
+    );
+    let age = now.duration_since(SystemTime::UNIX_EPOCH + changed);
+    age.is_ok_and(|age| age > SOON).then(|| {
+        let times = [
+            about.mtime(),
+            about.mtime_nsec(),
+            about.ctime(),
+            about.ctime_nsec(),
+        ];
+        ([about.dev(), about.ino(), about.len()], times)
+    })
+}
+
 pub fn save(path: &Path, data: &impl Serialize) -> Result<()> {
     save_private(path, &format!("{}\n", serde_json::to_string_pretty(data)?))
 }
@@ -173,6 +236,28 @@ mod tests {
         assert_eq!(mode(&path), 0o700);
         assert_eq!(mode(&door), 0o600);
         assert_eq!(mode(&home.database().unwrap()), 0o600);
+    }
+
+    #[test]
+    fn what_someone_writes_by_hand_counts_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let kept = Kept::<Vec<u32>>::new(dir.path().join("kept"));
+        let write = |text: &str| fs::write(&kept.path, text).unwrap();
+        let (now, later) = (SystemTime::now(), SystemTime::now() + 2 * SOON);
+        assert!(kept.load().unwrap().is_empty());
+        // Right after a change there may be another one, so it isn't kept yet.
+        write("[1]");
+        assert_eq!(kept.load_at(now).unwrap(), [1]);
+        assert!(kept.last.lock().unwrap().is_none());
+        assert_eq!(kept.load_at(later).unwrap(), [1]);
+        assert!(kept.last.lock().unwrap().is_some());
+        assert_eq!(kept.load_at(later).unwrap(), [1]);
+        write("[2]");
+        assert_eq!(kept.load_at(later).unwrap(), [2]);
+        write("[");
+        assert!(kept.load_at(later).is_err());
+        fs::remove_file(&kept.path).unwrap();
+        assert!(kept.load_at(later).unwrap().is_empty());
     }
 
     #[test]

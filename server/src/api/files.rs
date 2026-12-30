@@ -33,7 +33,11 @@ use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, percent_e
 use rustix::io::Errno;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::{fs::File, io::AsyncWriteExt};
+use tokio::{
+    fs::File,
+    io::{AsyncWriteExt, BufWriter},
+    task::spawn_blocking,
+};
 use tower_http::services::ServeFile;
 
 use super::{
@@ -119,13 +123,19 @@ pub async fn handle(
     let level = if looks { Level::Read } else { Level::Write };
     may(&caller.scopes, area, level)?;
     // To a key for some folders, the others aren't there.
-    let places = working.places().only(opened(&caller.scopes));
+    let opened = opened(&caller.scopes);
+    if method.as_str() == "PROPFIND" {
+        let depth = header(headers, HeaderName::from_static("depth")).to_owned();
+        // A Mac asks the user first whether Starfen may look into some folders. Until then, this waits.
+        let look = move || list(&working.places().only(opened), area, &path, &depth);
+        return spawn_blocking(look).await.map_err(anyhow::Error::from)?;
+    }
+    let places = working.places().only(opened);
     match method.as_str() {
         "GET" | "HEAD" => {
             let file = places.find(area, &path).ok_or_else(missing)?;
             read(&file, request).await
         }
-        "PROPFIND" => list(&places, area, &path, headers),
         "PUT" => write(&place(&places, area, &path, true)?, request).await,
         "MKCOL" => {
             fs::create_dir(place(&places, area, &path, false)?).map_err(failed)?;
@@ -325,15 +335,22 @@ async fn write(place: &Path, request: Request) -> Result<Response> {
 }
 
 async fn save(draft: &Path, body: Body, old: Option<&Metadata>) -> io::Result<()> {
-    let mut file = File::create_new(draft).await?;
+    let file = File::create_new(draft).await?;
     if let Some(old) = old {
         file.set_permissions(old.permissions()).await?;
     }
+    let mut file = writer(file);
     let mut body = body.into_data_stream();
     while let Some(part) = body.next().await {
         file.write_all(&part.map_err(io::Error::other)?).await?;
     }
     file.flush().await
+}
+
+/// Files come in thousands of small parts. Each time that something is written, another thread does
+/// it, so that is only done once there's enough.
+pub(super) fn writer(file: File) -> BufWriter<File> {
+    BufWriter::with_capacity(512 << 10, file)
 }
 
 /// A folder has to be empty. The standard would also allow to delete everything in it, but that's
@@ -394,8 +411,14 @@ pub(super) async fn read(file: &Path, request: Request) -> Result<Response> {
         return Err(Error::not_found("This is a folder. PROPFIND lists it."));
     }
     let is_apart = is_apart(request.headers());
-    let response = ServeFile::new(file).try_call(request).await;
-    let mut response = response.map_err(anyhow::Error::from)?.map(Body::new);
+    let changed = file.metadata().and_then(|about| about.modified());
+    let mut response = if changed.is_ok_and(|changed| changed < UNIX_EPOCH) {
+        // The other one can't write down such a day, and ends without an answer. Hardly any is that old.
+        Response::new(tokio::fs::read(file).await.map_err(failed)?.into())
+    } else {
+        let response = ServeFile::new(file).try_call(request).await;
+        response.map_err(anyhow::Error::from)?.map(Body::new)
+    };
     let headers = response.headers_mut();
     let kind = header(headers, CONTENT_TYPE).to_owned();
     if kind.starts_with("text/") && !kind.contains("charset") {
@@ -429,24 +452,27 @@ fn version(metadata: &Metadata) -> String {
 }
 
 /// What a file or folder is, and what's in it.
-fn list(places: &Places, area: Area, path: &Path, headers: &HeaderMap) -> Result<Response> {
+fn list(places: &Places, area: Area, path: &Path, depth: &str) -> Result<Response> {
     let kind = [(CONTENT_TYPE, "application/xml; charset=utf-8")];
-    let depth = header(headers, HeaderName::from_static("depth"));
     // Everything below a folder would be too much. The standard allows to refuse that.
     if !["0", "1"].contains(&depth) {
         let error = r#"<D:error xmlns:D="DAV:"><D:propfind-finite-depth/></D:error>"#;
         return Ok((StatusCode::FORBIDDEN, kind, error).into_response());
     }
     let mut body = r#"<D:multistatus xmlns:D="DAV:">"#.to_owned();
-    let place = places.find(area, path).ok_or_else(missing)?;
+    let place = places.find(area, path).ok_or_else(|| {
+        // Whoever gets to all of the shared folder hears what's wrong with it, and can choose another.
+        let is_shared = area == Area::Shared && path.as_os_str().is_empty();
+        let why = is_shared.then(|| places.unshared()).flatten();
+        why.map_or_else(missing, Error::not_found)
+    })?;
     let about = fs::metadata(&place).map_err(failed)?;
     describe(&mut body, area, path, &about);
     if depth == "1" && about.is_dir() {
         for entry in fs::read_dir(&place).map_err(failed)?.flatten() {
             let path = path.join(entry.file_name());
             // Something can be blocked, a link to nowhere, or deleted just now.
-            let about = places.find(area, &path).map(fs::metadata);
-            if let Some(Ok(about)) = about {
+            if let Some(about) = places.look(area, &path, &entry) {
                 describe(&mut body, area, &path, &about);
             }
         }
@@ -473,7 +499,9 @@ fn describe(body: &mut String, area: Area, path: &Path, about: &Metadata) {
         )
     };
     if let Ok(changed) = about.modified() {
-        let (changed, version) = (httpdate::fmt_http_date(changed), version(about));
+        // It can't write down a day before that one.
+        let changed = httpdate::fmt_http_date(changed.max(UNIX_EPOCH));
+        let version = version(about);
         let _ = write!(
             body,
             "<D:getlastmodified>{changed}</D:getlastmodified><D:getetag>{version}</D:getetag>"

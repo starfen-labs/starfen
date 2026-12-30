@@ -12,14 +12,15 @@ use std::{
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use starfen::{
-    api::{self, Owners},
+    api::{self, Ends, Owners, Plain},
     computers::{Computers, Sources},
     config::{DEFAULT_PORT, Home},
     keys::Keys,
+    network::{self, Network},
     personal::{Personal, providers},
     store::Store,
     tailscale::Tailscale,
-    working::{Working, agent::Agent, agents, follow_zone},
+    working::{Trash, Working, agent::Agent, agents, follow_zone},
 };
 use tokio::{
     net::{TcpListener, UnixStream},
@@ -29,14 +30,15 @@ use tokio::{
         unix::{SignalKind, signal},
     },
     sync::watch,
-    time::timeout,
+    task::spawn_blocking,
+    time::{sleep, timeout},
 };
-use tracing::level_filters::LevelFilter;
+use tracing::{info, level_filters::LevelFilter, warn};
 use tracing_subscriber::{filter::Targets, layer::SubscriberExt, util::SubscriberInitExt};
 
 /// An Open Agent Environment you run yourself.
 #[derive(Parser)]
-#[command(version)]
+#[command(version = starfen::version::version())]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -79,6 +81,12 @@ enum Command {
         #[command(subcommand)]
         command: Option<owner::Forward>,
     },
+    /// Show whether devices on the local network reach Starfen directly. `on` lets in the network
+    /// that this computer is on now, over plain HTTP, and `off` closes it on all of them
+    Network {
+        #[command(subcommand)]
+        command: Option<owner::Near>,
+    },
 }
 
 #[tokio::main]
@@ -96,6 +104,7 @@ async fn main() -> Result<()> {
         } => owner::pair(&home, at, here, json, scopes).await,
         Command::Keys { command } => owner::keys(&home, command).await,
         Command::Tailscale { command } => owner::tailscale(&home, command).await,
+        Command::Network { command } => owner::network(&home, command).await,
     }
 }
 
@@ -112,16 +121,19 @@ async fn serve(home: &Home, port: u16) -> Result<()> {
         .with(wanted)
         .init();
     follow_zone(home.folder())?;
-    // Local connections only. Other devices come through what the owner puts in front, over HTTPS.
+    // Local connections only. Other devices come through what the owner puts in front, over HTTPS,
+    // or from a local network that the owner let in: that has a listener of its own, further down.
     let listener = match TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await {
         Ok(listener) => listener,
         Err(error) if error.kind() == ErrorKind::AddrInUse => bail!(taken(home, port).await),
         Err(error) => return Err(error).with_context(|| format!("can't use port {port}")),
     };
+    let port = listener.local_addr()?.port();
     let here = format!("http://{}", listener.local_addr()?);
     let owners = Owners::listen(&home.socket())?;
 
     let store = Arc::new(Store::open(&home.database()?)?);
+    tokio::spawn(keep_small(store.clone()));
     let keys = Keys::open(store.clone(), &here)?;
     let computers = Computers::open(home.folder(), Sources::default())?;
     let personal = Personal::open(
@@ -131,10 +143,18 @@ async fn serve(home: &Home, port: u16) -> Result<()> {
         providers::Sources::default(),
     )?;
     let mut agents: Vec<Arc<dyn Agent>> = vec![personal.clone()];
-    agents.extend(agents::all());
-    let working = Arc::new(Working::load(agents, store.clone(), home.folder())?);
+    agents.extend(agents::all(home.folder()));
+    let working = Arc::new(Working::load(
+        agents,
+        store.clone(),
+        home.folder(),
+        Trash::of_user(),
+    )?);
     personal.lead(&working);
+    tokio::spawn(keep_tidy(working.clone()));
     let tailscale = Tailscale::open(home.folder(), &here, env::var_os("STARFEN_TAILSCALE"))?;
+    let near = network::probe(port, env::var_os("STARFEN_NETWORK"));
+    let near = Network::open(home.folder(), near)?;
     let api = api::routers(
         store,
         working.clone(),
@@ -142,6 +162,7 @@ async fn serve(home: &Home, port: u16) -> Result<()> {
         computers.clone(),
         keys,
         tailscale.clone(),
+        near.clone(),
     );
 
     // The Personal Agent is always there, so that it can wake up by itself.
@@ -152,6 +173,9 @@ async fn serve(home: &Home, port: u16) -> Result<()> {
     println!("To let another device in, run: starfen pair");
     // If the owner wants that, other devices are passed on to the port that it really has.
     tailscale.start();
+    // And those on the local network come in directly, only while the owner lets that one in.
+    near.start();
+    let plain_listener = Plain::new(near.clone());
     if home.forget_token() {
         println!(
             "The token from before works no more. Now every device pairs, and has its own key."
@@ -164,6 +188,7 @@ async fn serve(home: &Home, port: u16) -> Result<()> {
     };
     tokio::spawn(async move {
         stopped().await;
+        near.close();
         // This ends their streams too, which would otherwise keep the server open. Computers can
         // take long to close, so the forward goes meanwhile, and not after them.
         let rest = async {
@@ -176,11 +201,43 @@ async fn serve(home: &Home, port: u16) -> Result<()> {
     });
     let network =
         axum::serve(listener, api.network).with_graceful_shutdown(closed(stopping.clone()));
+    let plain = api.plain.into_make_service_with_connect_info::<Ends>();
+    let plain = axum::serve(plain_listener, plain).with_graceful_shutdown(closed(stopping.clone()));
     let owner = axum::serve(owners, api.owner).with_graceful_shutdown(closed(stopping));
-    let served = tokio::try_join!(network.into_future(), owner.into_future());
+    let served = tokio::try_join!(
+        network.into_future(),
+        plain.into_future(),
+        owner.into_future()
+    );
     let _ = fs::remove_file(home.socket());
     served?;
     Ok(())
+}
+
+/// Look each day whether conversations have folders that nobody needs any longer.
+async fn keep_tidy(working: Arc<Working>) {
+    // Whoever opens Starfen now gets what they want first. Many have it open only for a while.
+    sleep(Duration::from_secs(60)).await;
+    loop {
+        working.tidy_workspaces().await;
+        sleep(Duration::from_secs(24 * 60 * 60)).await;
+    }
+}
+
+/// Look each day whether much of the database is empty.
+async fn keep_small(store: Arc<Store>) {
+    // Whoever opens Starfen now gets what they want first.
+    let mut wait = Duration::from_secs(10 * 60);
+    loop {
+        sleep(wait).await;
+        wait = Duration::from_secs(24 * 60 * 60);
+        let store = store.clone();
+        match spawn_blocking(move || store.shrink()).await {
+            Ok(Ok(true)) => info!("the database gave back what was empty in it"),
+            Ok(Err(error)) => warn!("the database stays as large as it is: {error:#}"),
+            _ => {}
+        }
+    }
 }
 
 /// Why the port can't be had, and what the owner can do. Starfen never moves to another port by
