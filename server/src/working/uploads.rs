@@ -537,6 +537,30 @@ mod tests {
         assert!(!comes("short") && !comes("short"));
     }
 
+    /// Linux gives the number of a deleted file to the next one. No Mac does, so here it's made up.
+    #[test]
+    fn a_new_file_with_the_number_of_a_deleted_one_is_another_file() {
+        let s = scenario();
+        let (sheet, plan) = (&s["files.sheet"], &s["files.plan"]);
+        // The new one comes to the place of the old one, or to another.
+        for name in [sheet, plan] {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Arc::new(Store::open(&dir.path().join("starfen.db")).unwrap());
+            let uploads = Uploads::new(dir.path(), store.clone());
+            let old = uploads.save(sheet, b"one", FOR_MESSAGES).unwrap();
+            fs::remove_file(&old.path).unwrap();
+            let incoming = uploads.incoming().unwrap();
+            fs::write(incoming.path(), "two").unwrap();
+            let about = fs::metadata(incoming.path()).unwrap();
+            let place = store.upload(&old.id).unwrap().unwrap().path;
+            let (device, inode) = (about.dev(), about.ino());
+            store.move_upload(&old.id, &place, device, inode).unwrap();
+            let new = uploads.keep(&incoming, name, FOR_MESSAGES).unwrap();
+            assert_eq!(uploads.find(&old.id).unwrap(), None, "{name}");
+            assert_eq!(uploads.find(&new.id).unwrap(), Some(new), "{name}");
+        }
+    }
+
     #[test]
     fn what_was_still_coming_in_does_not_stay_for_ever() {
         let dir = tempfile::tempdir().unwrap();
