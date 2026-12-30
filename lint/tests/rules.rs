@@ -51,6 +51,12 @@ const STANDARDS: [&str; 1] = [
     "resource.example.org",
 ];
 
+/// What an `@Observable` class of the Mac app tells its views with. `Registrar.swift` says why.
+const REGISTRAR: &str = "@ObservationIgnored private let _$observationRegistrar = Registrar()";
+
+/// The file of the Mac app that says how a field is used, and why SwiftUI's own ways aren't enough.
+const FIELDS: &str = "Sources/Starfen/Design/Fields.swift";
+
 /// Whose home folder a path may name: people who are made up. A real one tells whose computer it was.
 const HOMES: [&str; 3] = ["mia", "kim", "me"];
 
@@ -111,6 +117,49 @@ fn a_comment_is_counted_in_lines() {
     let script = "#!/bin/sh\n# one\n# two\nset -eu\n  # three\necho '# not one'\n";
     assert_eq!(comments("scripts/build", script), [(2, 2), (5, 1)]);
     assert_eq!(comments("LICENSE", "# not one\n"), []);
+}
+
+#[test]
+fn views_are_told_of_a_change_once_it_is_made() {
+    let mac = root().join("apps/mac");
+    let mut early = Vec::new();
+    for path in files(&mac) {
+        let name = relative(&mac, &path);
+        let Ok(code) = fs::read_to_string(&path) else {
+            continue;
+        };
+        let watched = |line: &&str| line.trim_start().starts_with("@Observable");
+        let classes = code.lines().filter(watched).count();
+        if name.ends_with(".swift") && classes != code.matches(REGISTRAR).count() {
+            early.push(name);
+        }
+    }
+    assert!(
+        early.is_empty(),
+        "Give each `@Observable` class this line, or its views miss changes: {REGISTRAR}\n{}",
+        early.join("\n")
+    );
+}
+
+#[test]
+fn a_field_never_begins_anew() {
+    let mac = root().join("apps/mac");
+    let mut ending = Vec::new();
+    for path in files(&mac) {
+        let name = relative(&mac, &path);
+        let Ok(code) = fs::read_to_string(&path) else {
+            continue;
+        };
+        let ends = code.contains(".onSubmit") || code.contains("prompt: Text(");
+        if name.ends_with(".swift") && name != FIELDS && ends {
+            ending.push(name);
+        }
+    }
+    assert!(
+        ending.is_empty(),
+        "Use `.onReturn` for `.onSubmit`, and `HintField` for a `prompt`, or the app can stand still:\n{}",
+        ending.join("\n")
+    );
 }
 
 #[test]
@@ -297,6 +346,70 @@ fn nothing_names_a_folder_of_a_real_computer() {
 fn a_folder_of_a_real_computer_is_found() {
     let text = "cd /Users/mia/Desktop\nopen \"/Users/somebody/Desktop\"\nls /Users/$USER /Users/\n";
     assert_eq!(homes(text), [(2, "somebody")]);
+}
+
+#[test]
+fn the_app_knows_where_its_sources_are_only_while_it_is_developed() {
+    let sources = root().join("apps/mac/Sources");
+    let mut out = Vec::new();
+    for path in files(&sources) {
+        let name = relative(&sources, &path);
+        let Ok(code) = fs::read_to_string(&path) else {
+            continue;
+        };
+        if name.ends_with(".swift") {
+            let found = source_paths(&code).into_iter();
+            out.extend(found.map(|line| format!("{name}:{line}")));
+        }
+    }
+    assert!(
+        out.is_empty(),
+        "Put `#filePath` between `#if DEBUG` and `#endif`, or the app that goes out names folders of the Mac that built it:\n{}",
+        out.join("\n")
+    );
+}
+
+#[test]
+fn a_source_path_that_would_go_out_is_found() {
+    let code = "#if DEBUG\nlet a = #filePath\n#else\nlet a = #filePath\n#endif\n/// Not `#filePath`.\nfunc b(c: String = #filePath) {}\n#if os(macOS)\n#if DEBUG\nlet d = #filePath\n#endif\nlet e = #filePath\n#endif\n";
+    assert_eq!(source_paths(code), [4, 7, 12]);
+}
+
+#[test]
+fn the_made_up_day_is_only_in_a_build_that_asks_for_it() {
+    let sources = root().join("apps/mac/Sources");
+    let mut out = Vec::new();
+    for path in files(&sources) {
+        let name = relative(&sources, &path);
+        let Ok(code) = fs::read_to_string(&path) else {
+            continue;
+        };
+        if !name.ends_with(".swift") {
+            continue;
+        }
+        // The made-up world is such a build's as a whole. The app names it only where one is asked for.
+        if name.starts_with("StarfenDemo/") && !is_whole(&code) {
+            out.push(format!("{name}: all of it"));
+        } else if name.starts_with("Starfen/") {
+            let found = outside(&code, "DEMO", "StarfenDemo").into_iter();
+            out.extend(found.map(|line| format!("{name}:{line}")));
+        }
+    }
+    assert!(
+        out.is_empty(),
+        "Put the made-up day between `#if DEMO` and `#endif`, or the app that goes out brings it along:\n{}",
+        out.join("\n")
+    );
+}
+
+#[test]
+fn the_made_up_day_in_what_goes_out_is_found() {
+    let code = "import AppKit\n#if DEMO\nimport StarfenDemo\n#else\nimport StarfenDemo\n#endif\nimport StarfenDemo\n";
+    assert_eq!(outside(code, "DEMO", "StarfenDemo"), [5, 7]);
+    assert!(is_whole("#if DEMO\nimport Foundation\n#endif\n"));
+    assert!(!is_whole(
+        "import Foundation\n#if DEMO\nlet a = 1\n#endif\n"
+    ));
 }
 
 #[test]
@@ -645,6 +758,39 @@ fn homes(text: &str) -> Vec<(usize, &str)> {
         let who = &rest[..end.unwrap_or(rest.len())];
         if !who.is_empty() && !HOMES.contains(&who) {
             found.push((text[..at].matches('\n').count() + 1, who));
+        }
+    }
+    found
+}
+
+/// The lines of Swift code, counted from 1, that take `#filePath` where a build that goes out has it too.
+fn source_paths(code: &str) -> Vec<usize> {
+    outside(code, "DEBUG", "#filePath")
+}
+
+/// Whether a file of Swift code is, as a whole, for a build with the made-up day.
+fn is_whole(code: &str) -> bool {
+    let mut lines = code.lines().filter(|line| !line.trim().is_empty());
+    lines.next() == Some("#if DEMO") && lines.next_back() == Some("#endif")
+}
+
+/// The lines of Swift code, counted from 1, that have `word` where a build takes it that isn't one of `only`.
+fn outside(code: &str, only: &str, word: &str) -> Vec<usize> {
+    let mut found = Vec::new();
+    // For each `#if` around a line, whether only such a build takes what follows.
+    let mut around = Vec::new();
+    for (at, line) in code.lines().enumerate() {
+        let line = line.trim_start();
+        if let Some(rest) = line.strip_prefix("#if ") {
+            around.push(rest.trim() == only);
+        } else if line.starts_with("#else") {
+            if let Some(last) = around.last_mut() {
+                *last = false;
+            }
+        } else if line.starts_with("#endif") {
+            around.pop();
+        } else if line.contains(word) && !line.starts_with("//") && !around.contains(&true) {
+            found.push(at + 1);
         }
     }
     found
