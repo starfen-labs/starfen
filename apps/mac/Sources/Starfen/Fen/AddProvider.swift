@@ -71,14 +71,6 @@ struct AddProvider: View {
                 .focused($isInKey).onReturn(add).inWell()
                 .onChange(of: new.key) { recognize() }
                 .accessibilityLabel("API key")
-            if !place.needsOnlyKey, new.url.lowercased().trimmingCharacters(in: .whitespaces).hasPrefix("https:") {
-                HStack(spacing: 9) {
-                    Toggle2(isOn: $new.isInsecure)
-                    Text("Accept its self-signed certificate").font(.ui(12.5)).foregroundStyle(theme.text2)
-                }
-                .padding(.vertical, 2)
-                .transition(.unfolds)
-            }
             HStack(spacing: 10) {
                 Button(action: add) {
                     HStack(spacing: 7) {
@@ -99,7 +91,6 @@ struct AddProvider: View {
         }
         .frame(maxWidth: 440, alignment: .leading)
         .animation(Motion.fold, value: problem)
-        .animation(Motion.fold, value: new.url.lowercased().hasPrefix("https:"))
         .animation(Motion.quick, value: [isAsking, isReady(place)])
     }
 
