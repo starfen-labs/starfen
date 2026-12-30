@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sea days</title>
+<style>
+:root{--font:-apple-system,BlinkMacSystemFont,system-ui,sans-serif;--mono:ui-monospace,"SF Mono",Menlo,monospace;--serif:ui-serif,"New York",Georgia,serif}
+html,body{margin:0;height:100%}
+body{background:#FBF8F1;color:#1E2330;font:13px/1.4 var(--font);-webkit-font-smoothing:antialiased}
+main{padding:18px 18px 16px;display:flex;flex-direction:column;box-sizing:border-box;min-height:100%}
+.k{font:600 11px/1 var(--mono);color:#C2553F}
+h1{font:700 36px/1 var(--serif);letter-spacing:-.02em;margin:7px 0 12px}
+.map{position:relative;border-radius:12px;overflow:hidden;aspect-ratio:360/220;flex:none;box-shadow:inset 0 0 0 1px rgb(30 35 48/.1)}
+.map>svg{position:absolute;inset:0;width:100%;height:100%;display:block}
+.pin{position:absolute;left:65.5%;top:31.5%;width:17px;height:17px;margin:-8.5px;border-radius:5px;background:#6C54F0;box-shadow:0 0 0 2.2px #fff;color:#fff;font:800 9.5px/17px var(--font);text-align:center}
+.pin.pop{animation:pinpop 5.2s cubic-bezier(.34,1.56,.64,1) infinite}
+.pin.pop::after{content:"";position:absolute;inset:-9px;border-radius:50%;box-shadow:0 0 0 2px #1AFF9B,0 0 22px 4px rgb(26 255 155/.8);animation:pinring 5.2s ease-out infinite}
+@keyframes pinpop{0%,6%{transform:scale(0)}14%,100%{transform:scale(1)}}
+@keyframes pinring{0%,8%{opacity:0;transform:scale(.4)}16%{opacity:1;transform:scale(1)}40%,100%{opacity:0;transform:scale(1.5)}}
+.list{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:11px;flex:none}
+.list div{padding:8px 10px;border-radius:10px;background:#fff;box-shadow:inset 0 0 0 1px rgb(30 35 48/.08)}
+.list b{display:block;font-size:12px}
+.list span{font-size:10.5px;color:#5B6275}
+h2{font:700 11px/1 var(--font);color:#5B6275;margin:13px 0 7px;display:flex;align-items:center;gap:6px}
+h2 code{font:500 10.5px var(--mono);color:#8A6A2F;background:#F3EAD3;padding:2px 5px;border-radius:5px}
+.hotel{display:flex;align-items:center;gap:9px;padding:7px 9px;border-radius:10px;background:#fff;box-shadow:inset 0 0 0 1px rgb(30 35 48/.08);font-size:12px;margin-top:5px}
+.hotel i{width:18px;height:18px;border-radius:6px;background:#6C54F0;color:#fff;font:800 10px/18px var(--font);text-align:center;font-style:normal;flex:none}
+.hotel b{font-weight:700}.hotel span{color:#5B6275;font-size:11px;margin-left:auto}
+.hotel.new{animation:rowin 5.2s ease-out infinite}
+@keyframes rowin{0%,6%{opacity:0;transform:translateY(6px);box-shadow:inset 0 0 0 1px rgb(30 35 48/.08)}14%{opacity:1;transform:none;box-shadow:inset 0 0 0 1.5px #12C97A,0 0 18px rgb(26 255 155/.7)}45%,100%{opacity:1;transform:none;box-shadow:inset 0 0 0 1px rgb(30 35 48/.08)}}
+@media (prefers-reduced-motion:reduce){.pin.pop,.pin.pop::after,.hotel.new{animation:none}.pin.pop::after{opacity:0}}
+.still .pin.pop,.still .pin.pop::after,.still .hotel.new{animation:none}.still .pin.pop::after{opacity:0}
+</style>
+</head>
+<body>
+<main>
+  <div class="k">Saturday · with Leo</div>
+  <h1>Sea days</h1>
+  <div class="map"><svg viewBox="0 0 360 220" preserveAspectRatio="xMidYMid slice">
+  <defs><linearGradient id="am-land" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#CFE5BD"/><stop offset="1" stop-color="#E2EFD3"/></linearGradient><linearGradient id="am-sea" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9BDCF2"/><stop offset="1" stop-color="#3F96D6"/></linearGradient></defs>
+  <rect width="360" height="220" fill="url(#am-land)"/>
+  <path d="M0 34Q50 12 104 36T214 28T360 44V0H0Z" fill="#C2DCAE"/>
+  <circle cx="42" cy="88" r="13" fill="#BFDBA9"/><circle cx="58" cy="94" r="9" fill="#B5D49E"/><circle cx="322" cy="70" r="12" fill="#BFDBA9"/><circle cx="306" cy="78" r="8" fill="#B5D49E"/>
+  <path d="M0 122C58 98 112 136 172 122S272 94 360 114V220H0Z" fill="#F6E6B8"/>
+  <path d="M0 136C58 112 112 150 172 136S272 108 360 128V220H0Z" fill="url(#am-sea)"/>
+  <path d="M0 140C58 116 112 154 172 140S272 112 360 132" fill="none" stroke="#fff" stroke-width="2.500" opacity=".65"/>
+  <g fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" opacity=".7"><path d="M44 178q9-7 18 0t18 0"/><path d="M214 164q9-7 18 0t18 0"/><path d="M292 196q9-7 18 0t18 0"/><path d="M118 204q9-7 18 0t18 0"/></g>
+  <path d="M0 58C70 52 118 78 190 66S300 44 360 60" fill="none" stroke="#7C8498" stroke-width="2.200" stroke-dasharray="1 6.500" stroke-linecap="round"/>
+  <path d="M92 62C96 88 118 100 126 118" fill="none" stroke="#FF6B57" stroke-width="2.600" stroke-dasharray="5 5.500" stroke-linecap="round"/>
+  <g font-family="-apple-system,BlinkMacSystemFont,'SF Pro Text',system-ui,sans-serif" fill="#1E2330" font-weight="700" paint-order="stroke" stroke="#F4F8EC" stroke-width="3.500" stroke-linejoin="round">
+  <text x="104" y="52" font-size="10">Station · 09:00</text>
+  <text x="141" y="113" font-size="11.500" font-weight="800">North beach</text>
+  <text x="246" y="92" font-size="10">South beach</text>
+  </g>
+  <circle cx="92" cy="60" r="7" fill="#fff" stroke="#2B3040" stroke-width="2.200"/><circle cx="92" cy="60" r="2.600" fill="#2B3040"/>
+  <circle cx="126" cy="120" r="8.500" fill="#FF6B57" stroke="#fff" stroke-width="2.800"/>
+  <circle cx="288" cy="106" r="6.500" fill="#fff" stroke="#FF6B57" stroke-width="2.600"/>
+  <rect x="167" y="84" width="15" height="15" rx="4.500" fill="#6C54F0" stroke="#fff" stroke-width="2.200"/>
+  <text x="174.500" y="95" font-size="8.500" font-weight="800" fill="#fff" text-anchor="middle" font-family="-apple-system,system-ui,sans-serif">A</text>
+</svg><i class="pin pop">B</i></div>
+  <div class="list"><div><b>North beach</b><span>Closer · 12 min</span></div><div><b>South beach</b><span>Quieter · 25 min</span></div></div>
+  <h2>Hotels<code>Hotels.xlsx</code></h2>
+  <div class="hotel"><i>A</i><b>Sea view room</b><span>North beach · 4 min</span></div>
+  <div class="hotel new"><i>B</i><b>Garden room</b><span>Old town · 12 min</span></div>
+</main>
+</body>
+</html>

@@ -1,0 +1,26 @@
+:root {
+  --sand: #f6e6b8;
+  --sea: #3f96d6;
+  --ink: #1e2330;
+}
+
+body {
+  margin: 0;
+  background: #fbf8f1;
+  color: var(--ink);
+  font: 13px/1.4 -apple-system, system-ui, sans-serif;
+}
+
+.map {
+  border-radius: 12px;
+  overflow: hidden;
+  background: linear-gradient(var(--sand), var(--sea));
+}
+
+.pin {
+  position: absolute;
+  width: 17px;
+  height: 17px;
+  border-radius: 5px;
+  background: #6c54f0;
+}

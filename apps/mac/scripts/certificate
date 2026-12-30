@@ -1,0 +1,31 @@
+#!/bin/sh
+# Makes a certificate of your own to sign the app with, once, and puts it into your login keychain. To macOS each build is
+# the same app from then on, and it keeps what you allowed it. The certificate is good for nothing else.
+set -eu
+name="${STARFEN_SIGN:-Starfen Local}"
+keychain="$(security login-keychain | sed 's/^ *"//; s/"$//')"
+if security find-certificate -c "$name" "$keychain" >/dev/null 2>&1; then
+  echo "“${name}” is in your keychain already"
+  exit
+fi
+umask 077
+box="$(mktemp -d)"
+trap 'rm -rf "$box"' EXIT
+cat >"$box/about" <<END
+[req]
+prompt = no
+distinguished_name = who
+x509_extensions = what
+[who]
+CN = $name
+[what]
+basicConstraints = critical, CA:false
+keyUsage = critical, digitalSignature
+extendedKeyUsage = critical, codeSigning
+END
+# This is the system's own openssl, since the keychain can't read what a newer one packs.
+/usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 3650 -config "$box/about" -keyout "$box/key" -out "$box/certificate" 2>/dev/null
+secret="$(/usr/bin/openssl rand -hex 16)"
+/usr/bin/openssl pkcs12 -export -name "$name" -inkey "$box/key" -in "$box/certificate" -passout "pass:$secret" -out "$box/both"
+security import "$box/both" -f pkcs12 -k "$keychain" -P "$secret" -T /usr/bin/codesign >/dev/null
+echo "made “${name}”. Builds are signed with it from now on."

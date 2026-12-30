@@ -1,0 +1,20 @@
+[
+  {
+    "pin": "A",
+    "name": "Sea view room",
+    "beach": "north",
+    "price": 129
+  },
+  {
+    "pin": "B",
+    "name": "Garden room",
+    "beach": "north",
+    "price": 98
+  },
+  {
+    "pin": "C",
+    "name": "Pier loft",
+    "beach": "south",
+    "price": 154
+  }
+]
