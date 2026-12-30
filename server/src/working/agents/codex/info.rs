@@ -1,11 +1,12 @@
 //! What Codex tells about itself when it's asked.
 
-use std::path::Path;
-
 use anyhow::Result;
 use serde_json::{Value, json};
 
-use super::{server::Server, text};
+use super::{
+    server::{Host, Server},
+    text,
+};
 use crate::working::agent::{Limit, McpServer, Model, Quota, Shortcut, Skill};
 
 /// What a message can start with, besides a skill. It has these only in a terminal, so `mod.rs`
@@ -21,9 +22,20 @@ const COMMANDS: [(&str, &str, &str); 4] = [
     ("review", "[what]", "Look for mistakes in your changes"),
 ];
 
+/// What to ask to know how much of the plan is used up.
+pub const USAGE: &str = "account/rateLimits/read";
+
+/// Ask how much of the plan is used up, outside of any conversation.
+pub async fn ask_quota(host: &Host) -> Result<Quota> {
+    let mut server = Server::visit(host).await?;
+    let answer = server.ask(USAGE, json!({})).await;
+    server.leave();
+    Ok(quota(&answer?))
+}
+
 /// Ask for all models, outside of any conversation.
-pub async fn ask_models(program: &Path) -> Result<Vec<Model>> {
-    let mut server = Server::visit(program).await?;
+pub async fn ask_models(host: &Host) -> Result<Vec<Model>> {
+    let mut server = Server::visit(host).await?;
     let answer = server.ask("model/list", json!({})).await;
     let settings = server.ask("config/read", json!({})).await;
     server.leave();
@@ -58,7 +70,8 @@ pub fn effort(answer: &Value, model: &str) -> Option<String> {
 
 /// All of its skills that can be used, from the answer to `skills/list`.
 pub fn skills(mut answer: Value) -> Value {
-    let mut skills = answer["data"][0]["skills"].take();
+    let skills = answer.pointer_mut("/data/0/skills");
+    let mut skills = skills.map(Value::take).unwrap_or_default();
     if let Value::Array(skills) = &mut skills {
         skills.retain(|skill| skill["enabled"] != false);
     }
@@ -114,8 +127,8 @@ pub fn servers(answer: &Value) -> Vec<McpServer> {
     })
 }
 
-/// How much of the plan is used up, from the answer to `account/rateLimits/read`. That also has
-/// other things about the account. Take nothing else.
+/// How much of the plan is used up, from the answer to [`USAGE`]. That also has other things about
+/// the account. Take nothing else.
 pub fn quota(answer: &Value) -> Quota {
     let shared = &answer["rateLimits"];
     // Some models have a limit of their own.

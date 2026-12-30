@@ -24,6 +24,9 @@ use crate::{
 /// How much given work the user can allow at the same time.
 const MOST: usize = 10;
 
+/// The most days that a folder can wait for someone to use it.
+const LONGEST: u32 = 365;
+
 /// How deep to look for a folder by its name, and in how many folders at each depth.
 const DEPTH: usize = 3;
 const WIDTH: usize = 3_000;
@@ -41,6 +44,8 @@ pub struct Machine {
     pub folders: Vec<PathBuf>,
     /// How much given work can go on at the same time.
     pub at_once: usize,
+    /// When the folders go to the Trash that conversations got from Starfen.
+    pub workspaces: Tidy,
     /// The folder that the user shares. Clients can change everything in it.
     pub shared: Option<PathBuf>,
     /// What clients can't get to in any way, with all that's inside. `None` is what Starfen blocks by
@@ -50,13 +55,21 @@ pub struct Machine {
     pub time_zone: Option<String>,
 }
 
+/// Whether what nobody uses goes by itself, and after how many days.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(default)]
+pub struct Tidy {
+    pub on: bool,
+    pub keep_days: u32,
+}
+
 /// What the user decided about one agent.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Rules {
     /// Whether anyone can use it.
     pub on: bool,
-    /// Whether it takes work from other agents.
+    /// Whether it takes work from other agents. It does, until the user says otherwise.
     pub led: bool,
     /// What it may do without asking the user when it has such work.
     pub permissions: Permissions,
@@ -64,8 +77,6 @@ pub struct Rules {
     /// leaves that to the agent.
     pub model: Option<String>,
     pub effort: Option<String>,
-    /// What it's good at, in the user's words.
-    pub about: String,
 }
 
 impl Default for Machine {
@@ -74,9 +85,19 @@ impl Default for Machine {
             agents: BTreeMap::new(),
             folders: Vec::new(),
             at_once: 3,
+            workspaces: Tidy::default(),
             shared: None,
             blocked: None,
             time_zone: None,
+        }
+    }
+}
+
+impl Default for Tidy {
+    fn default() -> Self {
+        Self {
+            on: true,
+            keep_days: 30,
         }
     }
 }
@@ -85,11 +106,10 @@ impl Default for Rules {
     fn default() -> Self {
         Self {
             on: true,
-            led: false,
+            led: true,
             permissions: Permissions::default(),
             model: None,
             effort: None,
-            about: String::new(),
         }
     }
 }
@@ -167,6 +187,11 @@ impl Machine {
         if !(1..=MOST).contains(&new.at_once) {
             return Err(invalid(format!("'at_once' is a number from 1 to {MOST}.")));
         }
+        if !(1..=LONGEST).contains(&new.workspaces.keep_days) {
+            return Err(invalid(format!(
+                "'keep_days' is a number from 1 to {LONGEST}."
+            )));
+        }
         if let Some(name) = &new.time_zone {
             let zone = zone_called(name)?;
             new.time_zone = zone.iana_name().map(str::to_owned);
@@ -180,60 +205,65 @@ impl Machine {
         zone_called(name).ok()
     }
 
-    /// The folder that's meant, if given work can go there. Its name is enough, because people say
-    /// that and not where it is.
-    pub fn find(&self, wanted: &str) -> Result<PathBuf, Invalid> {
+    /// Whether given work can go into this folder without a word from the user. Neither path has
+    /// links in it.
+    pub fn is_open(&self, folder: &Path) -> bool {
+        self.open().iter().any(|one| folder.starts_with(one))
+    }
+
+    /// The folders that the user opened, as far as they're there.
+    fn open(&self) -> Vec<PathBuf> {
+        let folders = self.folders.iter();
+        folders.filter_map(|one| one.canonicalize().ok()).collect()
+    }
+
+    /// The folder that's meant. Its name is enough, because people say that and not where it is. It
+    /// counts for what's in an open folder, and then for the `known` ones.
+    pub fn find(&self, wanted: &str, known: &[PathBuf]) -> Result<PathBuf, Invalid> {
         let invalid = |message: String| Err(Invalid::new("folder", message));
-        let open = self
-            .folders
-            .iter()
-            .filter_map(|one| one.canonicalize().ok());
-        let open: Vec<_> = open.collect();
-        let all = list(&self.folders);
-        if open.is_empty() {
-            return invalid(
-                "The user didn't open any of their folders for such work. Without 'folder', it \
-                 gets a new one."
-                    .into(),
-            );
-        }
         let path = expand(wanted);
         if path.is_absolute() {
             let place = path.canonicalize().ok().filter(|place| place.is_dir());
-            let Some(place) = place else {
-                return invalid(format!("There is no folder '{wanted}'."));
-            };
-            if !open.iter().any(|one| place.starts_with(one)) {
-                return invalid(format!(
-                    "The user didn't open '{wanted}' for such work, only: {all}."
-                ));
-            }
-            return Ok(place);
+            return place.map_or_else(|| invalid(format!("There is no folder '{wanted}'.")), Ok);
         }
+        let only = |found: &[&PathBuf]| match found {
+            [] => None,
+            [only] => Some(Ok((*only).clone())),
+            several => Some(invalid(format!(
+                "More than one folder is called that. Write the whole path: {}.",
+                list(several)
+            ))),
+        };
+        let open = self.open();
         let mut level = open.clone();
         for _ in 0..=DEPTH {
             level.sort();
             level.dedup();
             level.truncate(WIDTH);
             let found: Vec<_> = level.iter().filter(|one| is_called(one, wanted)).collect();
-            match &found[..] {
-                [] => {}
-                [only] => return Ok((*only).clone()),
-                several => {
-                    let several = list(several);
-                    return invalid(format!(
-                        "More than one folder is called that. Write the whole path: {several}."
-                    ));
-                }
+            if let Some(found) = only(&found) {
+                return found;
             }
             level = level.iter().flat_map(|one| inside(one)).collect();
+        }
+        let found: Vec<_> = known.iter().filter(|one| is_called(one, wanted)).collect();
+        if let Some(found) = only(&found) {
+            return found;
         }
         let names = open.iter().flat_map(|one| inside(one));
         let names = names.filter_map(|one| Some(one.file_name()?.to_string_lossy().into_owned()));
         let names: Vec<_> = names.take(60).collect();
+        let there = match names.is_empty() {
+            true => String::new(),
+            false => format!(
+                " These are in {}: {}.",
+                list(&self.folders),
+                names.join(", ")
+            ),
+        };
         invalid(format!(
-            "There is no folder '{wanted}' in {all}. These are there: {}.",
-            names.join(", ")
+            "There is no folder '{wanted}' where work usually goes.{there} Its whole path works for \
+             any other. Ask the user if you don't know that."
         ))
     }
 }
@@ -307,25 +337,34 @@ mod tests {
             fs::create_dir_all(home.join(folder)).unwrap();
         }
         let none = Machine::default();
-        assert!(none.find("shop").is_err());
+        assert!(none.find("shop", &[]).is_err());
 
         let machine = none.patch(json!({ "folders": [home.join("code/")] }), &[]);
         let machine = machine.unwrap();
         let shop = home.join("code/shop");
         for wanted in ["shop", "Shop", "code/shop/", &shop.to_string_lossy()] {
-            assert_eq!(machine.find(wanted).unwrap(), shop, "{wanted}");
+            let found = machine.find(wanted, &[]).unwrap();
+            assert_eq!(found, shop, "{wanted}");
+            assert!(machine.is_open(&found) && !none.is_open(&found));
         }
-        assert_eq!(machine.find("shop/web").unwrap(), shop.join("web"));
-        let outside = [home.join("private"), home.join("code/../private")];
-        for wanted in outside.iter().map(|one| one.to_str().unwrap()) {
-            let why = machine.find(wanted).unwrap_err().message;
-            assert!(why.contains("didn't open"), "{why}");
+        let web = machine.find("shop/web", &[]).unwrap();
+        assert_eq!(web, shop.join("web"));
+        // Any other can be meant too, but the user has to decide about that.
+        let private = home.join("private");
+        for wanted in [private.clone(), home.join("code/../private")] {
+            let found = machine.find(wanted.to_str().unwrap(), &[]).unwrap();
+            assert_eq!(found, private);
+            assert!(!machine.is_open(&found));
         }
-        let why = machine.find("web").unwrap_err().message;
+        let known = [private.clone(), home.join("elsewhere/shop")];
+        assert_eq!(machine.find("private", &known).unwrap(), private);
+        assert_eq!(machine.find("shop", &known).unwrap(), shop);
+
+        let why = machine.find("web", &[]).unwrap_err().message;
         assert!(why.contains("More than one"), "{why}");
         for unknown in ["private", "op", ".git"] {
-            let why = machine.find(unknown).unwrap_err().message;
-            assert!(why.contains("These are there: blog, shop."), "{why}");
+            let why = machine.find(unknown, &[]).unwrap_err().message;
+            assert!(why.contains("code: blog, shop."), "{why}");
         }
     }
 }

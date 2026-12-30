@@ -11,6 +11,11 @@ pub const HIDDEN: &str = "ToolSearch";
 pub const ASK: &str = "AskUserQuestion";
 pub const PLAN: &str = "ExitPlanMode";
 
+/// Whether this is for the user to answer.
+pub fn asks(tool: &str) -> bool {
+    [ASK, PLAN].contains(&tool)
+}
+
 /// `input` may still be empty.
 pub fn action(tool: &str, input: &Value) -> Action {
     let of = |name: &str| text(&input[name]);

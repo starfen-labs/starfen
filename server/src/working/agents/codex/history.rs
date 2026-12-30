@@ -8,10 +8,11 @@ use serde_json::{Value, json};
 
 use super::{ABOUT, message, reader::Reader, server::Server, text, tools};
 use crate::{
-    objects::{Item, Response, Status},
+    objects::{Item, Status},
+    store::{Listing, Page},
     working::{
         agent::{Answer, Ask, Past, Step, Wants},
-        live::Live,
+        agents::visits::Visits,
         writer::Writer,
     },
 };
@@ -24,9 +25,9 @@ const PAGE: usize = 50;
 const RECENT: usize = 50;
 
 /// The folders of its threads, newest first.
-pub async fn workspaces(program: &Path) -> Result<Vec<PathBuf>> {
+pub async fn workspaces(visits: &Visits<Server>) -> Result<Vec<PathBuf>> {
     let mut folders = Vec::new();
-    for thread in threads(program, json!({ "limit": 10 * RECENT })).await? {
+    for thread in threads(visits, json!({ "limit": 10 * RECENT })).await? {
         let folder = PathBuf::from(text(&thread["cwd"]));
         if !folders.contains(&folder) {
             folders.push(folder);
@@ -36,9 +37,9 @@ pub async fn workspaces(program: &Path) -> Result<Vec<PathBuf>> {
 }
 
 /// The newest threads in a folder.
-pub async fn sessions(program: &Path, folder: &Path) -> Result<Vec<Past>> {
+pub async fn sessions(visits: &Visits<Server>, folder: &Path) -> Result<Vec<Past>> {
     let folder = folder.canonicalize().unwrap_or_else(|_| folder.into());
-    let threads = threads(program, json!({ "limit": RECENT, "cwd": folder })).await?;
+    let threads = threads(visits, json!({ "limit": RECENT, "cwd": folder })).await?;
     let past = |thread: &Value| {
         let title = thread["name"].as_str().or(thread["preview"].as_str())?;
         let updated_at = thread["updatedAt"].as_i64()?;
@@ -47,20 +48,20 @@ pub async fn sessions(program: &Path, folder: &Path) -> Result<Vec<Past>> {
     Ok(threads.iter().filter_map(past).collect())
 }
 
-async fn threads(program: &Path, mut params: Value) -> Result<Vec<Value>> {
+async fn threads(visits: &Visits<Server>, mut params: Value) -> Result<Vec<Value>> {
     params["sortKey"] = json!("updated_at");
     params["useStateDbOnly"] = json!(true);
-    let mut server = Server::visit(program).await?;
+    let mut server = visits.one().await?;
     let answer = server.ask("thread/list", params).await;
-    server.leave();
+    visits.done(server, answer.is_ok());
     Ok(answer?["data"].as_array().cloned().unwrap_or_default())
 }
 
 /// What was said in a thread, oldest first, or only what came before the message `until`.
-pub async fn read(program: &Path, thread: &str, until: Option<&str>) -> Result<Vec<Item>> {
-    let mut server = Server::visit(program).await?;
+pub async fn read(visits: &Visits<Server>, thread: &str, until: Option<&str>) -> Result<Vec<Item>> {
+    let mut server = visits.one().await?;
     let turns = turns(&mut server, thread).await;
-    server.leave();
+    visits.done(server, turns.is_ok());
     let mut turns = match turns {
         Err(error) if is_lost(&error.to_string()) => Vec::new(),
         turns => turns?,
@@ -72,6 +73,54 @@ pub async fn read(program: &Path, thread: &str, until: Option<&str>) -> Result<V
     Ok(items(&turns))
 }
 
+/// A page of that, and of what it `asks` right now. This only reads as much of the thread as it takes.
+pub async fn page(
+    visits: &Visits<Server>,
+    thread: &str,
+    page: &Page,
+    asks: Option<Item>,
+) -> Result<Option<Listing<Item>>> {
+    let find = |turns: &[Value]| {
+        let mut items = items(turns);
+        items.extend(asks.clone());
+        page.of(&items, Item::id)
+    };
+    // As long as there is more before the page, all of the page is there.
+    let is_there =
+        |turns: &[Value]| page.newest_first && find(turns).is_some_and(|found| found.has_more);
+    let few = match page.after {
+        Some(_) => PAGE,
+        None => page.limit as usize,
+    };
+    let mut server = visits.one().await?;
+    let turns = turns_until(&mut server, thread, few, is_there).await;
+    visits.done(server, turns.is_ok());
+    match turns {
+        Err(error) if is_lost(&error.to_string()) => Ok(find(&[])),
+        turns => Ok(find(&turns?)),
+    }
+}
+
+/// What it asks the user right now, from the call for that. It only tells that itself to whoever has
+/// the thread open.
+pub fn question(call: &Value) -> Option<Item> {
+    let mut asked: Value = serde_json::from_str(call["arguments"].as_str()?).ok()?;
+    asked["itemId"] = call["call_id"].clone();
+    let ask = tools::ask(tools::QUESTION, &Value::Null, &asked, None)?;
+    let mut writer = Writer::past(ABOUT.id);
+    writer.write(Step::Call {
+        id: ask.call.clone(),
+        name: ask.tool,
+        action: ask.action.clone(),
+    });
+    writer.write(Step::CallReady {
+        id: ask.call,
+        input: ask.input,
+        action: ask.action,
+    });
+    writer.response.output.pop().map(Item::stored)
+}
+
 /// Whether an error means that there's no such thread.
 pub fn is_lost(error: &str) -> bool {
     ["not found", "no rollout"]
@@ -81,25 +130,35 @@ pub fn is_lost(error: &str) -> bool {
 
 /// The turns of a thread, oldest first.
 pub async fn turns(server: &mut Server, thread: &str) -> Result<Vec<Value>> {
+    turns_until(server, thread, PAGE, |_| false).await
+}
+
+/// The newest turns, oldest first. It begins with a `few`, and goes on until `is_enough`.
+async fn turns_until(
+    server: &mut Server,
+    thread: &str,
+    few: usize,
+    is_enough: impl Fn(&[Value]) -> bool,
+) -> Result<Vec<Value>> {
     let mut turns = Vec::new();
+    let mut count = few;
     let mut params = json!({
         "threadId": thread,
-        "limit": PAGE,
         "sortDirection": "desc",
         "itemsView": "full",
     });
     loop {
+        params["limit"] = json!(count.min(PAGE));
+        count *= 2;
         let mut page = server.ask("thread/turns/list", params.clone()).await?;
         if let Value::Array(page) = page["data"].take() {
-            turns.extend(page);
+            turns.splice(0..0, page.into_iter().rev());
         }
         params["cursor"] = page["nextCursor"].take();
-        if params["cursor"].is_null() || turns.len() >= ENOUGH {
-            break;
+        if params["cursor"].is_null() || turns.len() >= ENOUGH || is_enough(&turns) {
+            return Ok(turns);
         }
     }
-    turns.reverse();
-    Ok(turns)
 }
 
 /// The place of the turn with this message.
@@ -112,7 +171,7 @@ pub fn find(turns: &[Value], message: &str) -> Option<usize> {
 
 fn items(turns: &[Value]) -> Vec<Item> {
     let mut reader = Reader::default();
-    let mut writer = Writer::new(Response::new("", ABOUT.id, ""), Live::new("", ""));
+    let mut writer = Writer::past(ABOUT.id);
     let mut questions: Vec<Ask> = Vec::new();
     for turn in turns {
         let items = || turn["items"].as_array().into_iter().flatten();

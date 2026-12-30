@@ -3,19 +3,25 @@
 
 use std::{
     fs::{self, Metadata},
-    io::ErrorKind,
+    io::{self, ErrorKind, Read},
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::Arc,
+    time::SystemTime,
 };
 
 use anyhow::{Context, Result, bail};
 use base64::{Engine, prelude::BASE64_STANDARD as BASE64};
 use serde_json::{Value, json};
+use tokio::task::spawn_blocking;
+use tracing::{debug, warn};
 
-use super::agent::{Attachment, Content};
+use super::{
+    Working,
+    agent::{Attachment, Content},
+};
 use crate::{
-    objects::{here, now},
+    objects::{Conversation, here, now},
     random::random_hex,
     store::{Listing, Page, Store, Upload},
 };
@@ -32,6 +38,8 @@ const LARGEST: u64 = 20_000_000;
 /// Code does: about 25,000 tokens of text, or 20 pages of a PDF, at a time.
 const LONGEST_TEXT: u64 = 50 * 1024;
 const MOST_PAGES: u32 = 20;
+/// A file with fewer bytes takes a block of the disk or two, which isn't worth a look.
+const SMALL: u64 = 16 * 1024;
 /// How deep to look for a file that someone moved, and through how many entries.
 const DEEPEST: usize = 4;
 const MOST: usize = 100_000;
@@ -151,10 +159,20 @@ impl Drop for Incoming {
 impl Uploads {
     /// `home` holds everything that Starfen keeps.
     pub fn new(home: &Path, store: Arc<Store>) -> Self {
-        Self {
-            folder: home.join("files"),
-            store,
+        let folder = home.join("files");
+        // What was still coming in when Starfen ended. No file takes a day.
+        for left in fs::read_dir(folder.join(INCOMING))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let changed = left.metadata().and_then(|about| about.modified()).ok();
+            let age = changed.and_then(|changed| changed.elapsed().ok());
+            if age.is_some_and(|age| age.as_secs() > 24 * 60 * 60) {
+                let _ = fs::remove_file(left.path());
+            }
         }
+        Self { folder, store }
     }
 
     pub fn folder(&self) -> &Path {
@@ -169,8 +187,27 @@ impl Uploads {
         Ok(Incoming(folder.join(random_hex::<8>())))
     }
 
+    /// If the user gave the same file before, this one can take no room of its own, where the file
+    /// system knows how to do that. They stay two files: who changes one of them changes only that.
+    pub fn share(&self, incoming: &Incoming) {
+        let path = incoming.path();
+        let bytes = fs::metadata(path).map_or(0, |about| about.len());
+        if bytes < SMALL {
+            return;
+        }
+        let before = self.store.uploads_of(bytes).unwrap_or_default();
+        let mut before = before.iter().map(|before| self.folder.join(before));
+        if let Some(before) = before.find(|before| is_same(before, path).unwrap_or(false)) {
+            let twin = Incoming(path.with_extension("twin"));
+            let shared = clone(&before, twin.path()).and_then(|()| fs::rename(twin.path(), path));
+            if let Err(error) = shared {
+                debug!("a file that was here already takes its room again: {error}");
+            }
+        }
+    }
+
     /// Keep a file that came in, under the name that the user gave it, in the folder of today.
-    pub fn keep(&self, incoming: Incoming, name: &str, purpose: &str) -> Result<File> {
+    pub fn keep(&self, incoming: &Incoming, name: &str, purpose: &str) -> Result<File> {
         let day = here().date().to_string();
         let folder = self.folder.join(&day);
         fs::create_dir_all(&folder)
@@ -212,7 +249,7 @@ impl Uploads {
     pub fn save(&self, name: &str, data: &[u8], purpose: &str) -> Result<File> {
         let incoming = self.incoming()?;
         fs::write(incoming.path(), data)?;
-        self.keep(incoming, name, purpose)
+        self.keep(&incoming, name, purpose)
     }
 
     /// A file and what an agent reads of it right away. `None` if it's gone.
@@ -222,9 +259,12 @@ impl Uploads {
 
     /// `None` if it's gone.
     pub fn find(&self, id: &str) -> Result<Option<File>> {
-        let Some(mut upload) = self.store.upload(id)? else {
-            return Ok(None);
-        };
+        let upload = self.store.upload(id)?;
+        upload.map_or(Ok(None), |upload| self.now(upload))
+    }
+
+    /// What was kept, as it is now, or `None` if it's gone.
+    fn now(&self, mut upload: Upload) -> Result<Option<File>> {
         let about = match fs::metadata(self.folder.join(&upload.path)) {
             Ok(about) if is(&about, &upload) => about,
             there => {
@@ -241,7 +281,7 @@ impl Uploads {
                     _ => return Ok(None),
                 };
                 self.store
-                    .move_upload(id, &path, about.dev(), about.ino())?;
+                    .move_upload(&upload.id, &path, about.dev(), about.ino())?;
                 upload.path = path;
                 about
             }
@@ -256,7 +296,7 @@ impl Uploads {
         };
         let mut files = Vec::new();
         for upload in data {
-            files.extend(self.find(&upload.id)?);
+            files.extend(self.now(upload)?);
         }
         Ok(Some(Listing {
             data: files,
@@ -266,11 +306,15 @@ impl Uploads {
 
     /// `false` if there was no such file.
     pub fn delete(&self, id: &str) -> Result<bool> {
+        self.take_away(id, |file| match fs::remove_file(&file.path) {
+            Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        })
+    }
+
+    fn take_away(&self, id: &str, how: impl FnOnce(&File) -> io::Result<()>) -> Result<bool> {
         if let Some(file) = self.find(id)? {
-            match fs::remove_file(&file.path) {
-                Err(error) if error.kind() != ErrorKind::NotFound => return Err(error.into()),
-                _ => {}
-            }
+            how(&file)?;
             // An empty day isn't worth a folder.
             if let Some(day) = file.path.parent().filter(|day| *day != self.folder) {
                 let _ = fs::remove_dir(day);
@@ -328,6 +372,65 @@ impl Uploads {
     }
 }
 
+impl Working {
+    /// Only this conversation was given these files, and it's deleted. They go to the Trash, unless an
+    /// agent needs one. The Personal Agent can pass on what it was given, so that always stays.
+    pub async fn leave_files(self: &Arc<Self>, conversation: &Conversation, files: Vec<String>) {
+        let agent = conversation.metadata.get("agent");
+        if files.is_empty() || !self.programs().any(|one| Some(one.about().id) == agent) {
+            return;
+        }
+        let working = self.clone();
+        let leave = move || {
+            for id in files {
+                if let Err(error) = working.leave_file(&id) {
+                    warn!("a file that nobody needs stays: {error:#}");
+                }
+            }
+        };
+        let _ = spawn_blocking(leave).await;
+    }
+
+    fn leave_file(&self, id: &str) -> Result<()> {
+        let file = self.uploads.find(id)?;
+        if file.is_some_and(|file| self.agents.iter().any(|agent| agent.needs(&file))) {
+            return Ok(());
+        }
+        let throw_away = |file: &File| self.trash().take(&file.path, &file.name).map(drop);
+        self.uploads.take_away(id, throw_away).map(drop)
+    }
+}
+
+/// Whether each byte is the same.
+fn is_same(one: &Path, other: &Path) -> io::Result<bool> {
+    let (mut one, mut other) = (fs::File::open(one)?, fs::File::open(other)?);
+    if one.metadata()?.len() != other.metadata()?.len() {
+        return Ok(false);
+    }
+    let (mut here, mut there) = (vec![0; 1 << 18], vec![0; 1 << 18]);
+    loop {
+        let size = one.read(&mut here)?;
+        if size == 0 {
+            return Ok(true);
+        }
+        other.read_exact(&mut there[..size])?;
+        if here[..size] != there[..size] {
+            return Ok(false);
+        }
+    }
+}
+
+/// Make a copy that shares its room with the first one, or none at all.
+fn clone(from: &Path, to: &Path) -> io::Result<()> {
+    let from = fs::File::open(from)?;
+    #[cfg(target_os = "macos")]
+    rustix::fs::fclonefileat(&from, rustix::fs::CWD, to, rustix::fs::CloneFlags::empty())?;
+    #[cfg(not(target_os = "macos"))]
+    rustix::fs::ioctl_ficlone(fs::File::create(to)?, &from)?;
+    // It's a new file, whenever the other one was changed.
+    fs::File::open(to)?.set_modified(SystemTime::now())
+}
+
 /// Whether this is the file that was kept.
 fn is(about: &Metadata, upload: &Upload) -> bool {
     about.is_file() && about.dev() == upload.device && about.ino() == upload.inode
@@ -353,7 +456,7 @@ fn clean(name: &str) -> String {
 }
 
 /// A name, and the ending that says what kind of file it is, such as `.xlsx`.
-fn parts(name: &str) -> (&str, &str) {
+pub fn parts(name: &str) -> (&str, &str) {
     let dot = name
         .rfind('.')
         .filter(|&dot| dot > 0 && name.len() - dot <= 16);
@@ -362,6 +465,8 @@ fn parts(name: &str) -> (&str, &str) {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use scenarios::scenario;
 
     use super::*;
@@ -405,6 +510,46 @@ mod tests {
         let mut data = Vec::new();
         pdf.save_to(&mut data).unwrap();
         data
+    }
+
+    #[test]
+    #[cfg_attr(not(target_os = "macos"), ignore = "not every disk can share")]
+    fn a_file_that_was_given_before_takes_no_room_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(&dir.path().join("starfen.db")).unwrap());
+        let uploads = Uploads::new(dir.path(), store);
+        let inode = |path: &Path| fs::metadata(path).unwrap().ino();
+        let long = scenario()["chat.answer"].repeat(1_000);
+        let comes = |data: &str| {
+            let incoming = uploads.incoming().unwrap();
+            fs::write(incoming.path(), data).unwrap();
+            let before = inode(incoming.path());
+            uploads.share(&incoming);
+            let is_shared = inode(incoming.path()) != before;
+            let name = &scenario()["files.sheet"];
+            let file = uploads.keep(&incoming, name, FOR_MESSAGES).unwrap();
+            assert_eq!(fs::read_to_string(&file.path).unwrap(), data);
+            is_shared
+        };
+        assert!(!comes(&long));
+        assert!(comes(&long));
+        assert!(!comes(&long.to_uppercase()));
+        assert!(!comes("short") && !comes("short"));
+    }
+
+    #[test]
+    fn what_was_still_coming_in_does_not_stay_for_ever() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(&dir.path().join("starfen.db")).unwrap());
+        let folder = dir.path().join("files").join(INCOMING);
+        fs::create_dir_all(&folder).unwrap();
+        for (name, hours) in [("old", 25), ("new", 1)] {
+            let then = SystemTime::now() - Duration::from_secs(hours * 60 * 60);
+            let file = fs::File::create(folder.join(name)).unwrap();
+            file.set_modified(then).unwrap();
+        }
+        Uploads::new(dir.path(), store);
+        assert!(folder.join("new").exists() && !folder.join("old").exists());
     }
 
     #[test]

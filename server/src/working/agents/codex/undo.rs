@@ -1,12 +1,16 @@
 //! Puts files back the way they were. Codex can't do that, it only goes back in what was said. But
 //! it remembers each of its changes, so they can be taken back one by one, beginning with the last.
 
-use std::{collections::BTreeMap, fs, io::ErrorKind, path::Path};
+use std::{collections::BTreeMap, fs, io::ErrorKind};
 
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
 
-use super::{history, server::Server, text};
+use super::{
+    history,
+    server::{Host, Server},
+    text,
+};
 
 /// The files it changed, and what should be in them. `None` if there should be no such file.
 type Files = BTreeMap<String, Option<String>>;
@@ -14,12 +18,12 @@ type Files = BTreeMap<String, Option<String>>;
 /// Put back what it changed since a message, and tell which files that are. With `only_look`, just
 /// tell. If anyone else changed one of them since then, this does nothing.
 pub async fn undo(
-    program: &Path,
+    host: &Host,
     thread: &str,
     message: &str,
     only_look: bool,
 ) -> Result<Vec<String>> {
-    let mut server = Server::visit(program).await?;
+    let mut server = Server::visit(host).await?;
     let turns = history::turns(&mut server, thread).await;
     server.leave();
     let turns = turns?;

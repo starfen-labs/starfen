@@ -17,20 +17,45 @@ pub const FIRST: &str = "initialize";
 /// the MCP servers are connected, so the next has their final state.
 pub const AGAIN: [&str; 3] = ["get_context_usage", "mcp_status", "get_settings"];
 
+/// What to ask to know how much of the plan is used up.
+pub const USAGE: &str = "get_usage";
+
 /// Ask for all models, outside of any conversation. `process` is only there for that.
-pub async fn ask_models(mut process: Process) -> Result<Vec<Model>> {
-    process.tell(json!({
-        "type": "control_request",
-        "request_id": FIRST,
-        "request": { "subtype": FIRST },
-    }));
+pub async fn ask_models(process: Process) -> Result<Vec<Model>> {
+    // It also says who the user is. Take nothing else than this.
+    let [answer] = ask(process, [FIRST]).await?;
+    Ok(models(&answer))
+}
+
+/// The same for how much of the plan is used up.
+pub async fn ask_quota(process: Process) -> Result<Quota> {
+    let [first, usage] = ask(process, [FIRST, USAGE]).await?;
+    Ok(quota(&models(&first), &usage))
+}
+
+/// Ask these one after another. Only the last one has to have an answer.
+async fn ask<const N: usize>(mut process: Process, questions: [&str; N]) -> Result<[Value; N]> {
+    for question in questions {
+        process.tell(json!({
+            "type": "control_request",
+            "request_id": question,
+            "request": { "subtype": question },
+        }));
+    }
+    let mut answers = [const { Value::Null }; N];
     while let Some(line) = process.hear().await {
-        if line["type"] == "control_response" {
+        let id = &line["response"]["request_id"];
+        let place = questions.iter().position(|question| id == question);
+        let Some(place) = place.filter(|_| line["type"] == "control_response") else {
+            continue;
+        };
+        let answer = result(&line["response"]).cloned();
+        if place + 1 == N {
             tokio::spawn(process.end());
-            // It also says who the user is. Take nothing else than this.
-            let answer = result(&line["response"]);
-            return answer.map(models).map_err(|error| anyhow!(error));
+            answers[place] = answer.map_err(|error| anyhow!(error))?;
+            return Ok(answers);
         }
+        answers[place] = answer.unwrap_or_default();
     }
     bail!(process.end().await)
 }
@@ -116,16 +141,20 @@ fn model_name(id: &str) -> String {
     name.trim().to_owned()
 }
 
-/// How much of the plan is used up, from the answer to `get_usage`. For that, it asks Anthropic,
-/// and goes through everything it did in the last week.
-pub fn quota(answer: &Value) -> Quota {
+/// How much of the plan is used up, from the answer to [`USAGE`]. For that, it asks Anthropic, and
+/// goes through everything it did in the last week. `models` are those that it has.
+pub fn quota(models: &[Model], answer: &Value) -> Quota {
     let limits = &answer["rate_limits"];
     let mut found = vec![
         limit("session", None, &limits["five_hour"]),
         limit("week", None, &limits["seven_day"]),
-        limit("week", Some("Opus".into()), &limits["seven_day_opus"]),
-        limit("week", Some("Sonnet".into()), &limits["seven_day_sonnet"]),
     ];
+    // Some are only for a kind of model, and are called after it.
+    let others = limits.as_object().into_iter().flatten();
+    found.extend(others.map(|(name, one)| {
+        let kind = kind(models, name.strip_prefix("seven_day_")?)?;
+        limit("week", Some(kind), one)
+    }));
     found.extend(list(&limits["model_scoped"], |one| {
         limit("week", Some(text(&one["display_name"])), one)
     }));
@@ -148,6 +177,14 @@ pub fn quota(answer: &Value) -> Quota {
             .as_f64()
             .unwrap_or_default(),
     }
+}
+
+/// A kind of model, as Claude Code itself writes it. `None` if it has none that's called like this.
+fn kind(models: &[Model], name: &str) -> Option<String> {
+    let texts = models.iter().flat_map(|one| [&one.name, &one.description]);
+    let mut words = texts.flat_map(|text| text.split(|letter: char| !letter.is_alphanumeric()));
+    let kind = words.find(|word| word.eq_ignore_ascii_case(name))?;
+    Some(kind.to_owned())
 }
 
 fn limit(window: &'static str, model: Option<String>, limit: &Value) -> Option<Limit> {

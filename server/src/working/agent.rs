@@ -1,7 +1,10 @@
 //! What every Working Agent has in common, and all that the rest of Starfen and clients know of
 //! one. To add one, implement [`Agent`] in a folder of its own in `agents/`, and list it there.
 
-use std::path::PathBuf;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 use anyhow::Result;
 use futures_util::future::BoxFuture;
@@ -12,7 +15,11 @@ use tokio::sync::{
     oneshot,
 };
 
-use crate::objects::{Item, Usage};
+use super::uploads;
+use crate::{
+    objects::{Invalid, Item, Usage},
+    store::{Listing, Page},
+};
 
 pub trait Agent: Send + Sync {
     fn about(&self) -> &'static About;
@@ -38,11 +45,46 @@ pub trait Agent: Send + Sync {
         false
     }
 
+    /// Why it can't take what the user says right now. Then nothing of that is kept, and the client
+    /// hears why. A program of its own takes everything, and tells later what went wrong.
+    fn refuses(&self, _: &Message) -> Option<Invalid> {
+        None
+    }
+
+    /// Whether it can call what a client offers to do itself, next to its own tools. Then it hears
+    /// [`Command::Offer`]. A program of its own only has the tools it came with.
+    fn takes_functions(&self) -> bool {
+        false
+    }
+
+    /// Whether the user is signed in there, so that it can work. `None` if it doesn't tell.
+    fn is_signed_in(&self) -> BoxFuture<'_, Option<bool>> {
+        Box::pin(async { None })
+    }
+
+    /// The files where it keeps what it knows of the user. All of them are in its own folder, and
+    /// none in one of the user's projects.
+    fn notes(&self) -> Vec<Notes> {
+        Vec::new()
+    }
+
+    /// Whether it wrote down something about a file that the user gave another agent, so that it may
+    /// need that later.
+    fn needs(&self, _: &uploads::File) -> bool {
+        false
+    }
+
     /// Start it in a folder. It then runs until it's sent away.
     fn start(&self, setup: Setup) -> Result<Running>;
 
     /// The models that it can use, as it tells right now.
     fn models(&self) -> BoxFuture<'_, Result<Vec<Model>>>;
+
+    /// How much of the user's plan is used up, as it tells right now. This needs no conversation, so
+    /// it says nothing about what one costs. Without a plan, there's nothing to tell.
+    fn quota(&self) -> BoxFuture<'_, Result<Quota>> {
+        Box::pin(async { Ok(Quota::default()) })
+    }
 
     /// Its files that nobody else needs to see, such as the one with the user's login.
     fn secrets(&self) -> Vec<PathBuf> {
@@ -58,6 +100,46 @@ pub trait Agent: Send + Sync {
     /// What was said in one of its sessions, oldest first. It keeps that itself. With `until`,
     /// this is only what came before that message.
     fn history(&self, session: String, until: Option<String>) -> BoxFuture<'_, Result<Vec<Item>>>;
+
+    /// A page of that, or `None` if what it begins after isn't there. Clients look at the end of a
+    /// session, and go back from there. So one that can read only that part should do so here.
+    fn page(&self, session: String, page: Page) -> BoxFuture<'_, Result<Option<Listing<Item>>>> {
+        Box::pin(async move {
+            let items = self.history(session, None).await?;
+            Ok(page.of(&items, Item::id))
+        })
+    }
+
+    /// One of the items of that, or `None` if it isn't there.
+    fn item(&self, session: String, id: String) -> BoxFuture<'_, Result<Option<Item>>> {
+        Box::pin(async move {
+            let items = self.history(session, None).await?;
+            Ok(items.into_iter().find(|item| item.id() == id))
+        })
+    }
+
+    /// The sessions that people have open with it outside of Starfen, such as in a terminal, as far as
+    /// it leaves a sign of that. Clients look every few seconds, so this must not take much.
+    fn elsewhere(&self) -> BoxFuture<'_, Vec<Elsewhere>> {
+        Box::pin(async { Vec::new() })
+    }
+
+    /// Take away what failed in the background of such a session. `false` if there's nothing like that.
+    fn forget_failed(&self, _session: &str, _task: &str) -> bool {
+        false
+    }
+
+    /// A helper of such a session, with the end of what was said and done in it. One that's over is
+    /// still known for as long as its agent keeps that. `None` if there's none called this.
+    fn helped(&self, _session: String, _helper: String) -> BoxFuture<'_, Result<Option<Helped>>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    /// A page of what was said so far in a session where it's still working elsewhere. A call without
+    /// a result is still at it.
+    fn so_far(&self, session: String, page: Page) -> BoxFuture<'_, Result<Option<Listing<Item>>>> {
+        self.page(session, page)
+    }
 }
 
 /// Who an agent is. This is the same in all of its conversations.
@@ -73,8 +155,53 @@ pub struct About {
     pub instructions: &'static str,
     /// What to type in a terminal to go on with a session there. Its ID comes after this.
     pub resume: &'static str,
+    /// What to type in a terminal to sign in there, and where people get it.
+    pub sign_in: &'static str,
+    pub site: &'static str,
     /// The permissions it can have, and what each of them means for this one.
     pub permissions: &'static [Mode],
+    /// Whether what the user changes while it works counts before its turn is over. If not, the
+    /// turn keeps the model, the effort and the permissions that it began with.
+    pub changes_at_once: bool,
+}
+
+/// Files where an agent keeps what it knows of the user, what matters most first.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Notes {
+    pub kind: Known,
+    pub files: Vec<PathBuf>,
+}
+
+/// How it knows that.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Known {
+    /// The user told it, for all that it does.
+    Instructions,
+    /// It learned that by itself.
+    Memory,
+    /// It learned that in single projects, so most of it is about those.
+    Projects,
+}
+
+impl Notes {
+    /// Without those that aren't there. `None` if that's all of them.
+    pub fn new(kind: Known, files: impl IntoIterator<Item = PathBuf>) -> Option<Self> {
+        let files = files.into_iter().filter(|file| file.is_file());
+        let files: Vec<_> = files.collect();
+        (!files.is_empty()).then_some(Self { kind, files })
+    }
+
+    /// The Markdown files right in a folder, by their names.
+    pub fn in_folder(folder: &Path) -> Vec<PathBuf> {
+        let files = fs::read_dir(folder).into_iter().flatten().flatten();
+        let files = files.map(|file| file.path());
+        let mut files: Vec<_> = files
+            .filter(|file| file.extension().is_some_and(|kind| kind == "md"))
+            .collect();
+        files.sort();
+        files
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -125,17 +252,12 @@ pub struct Setup {
 
 impl Setup {
     /// Whether an agent has to start again to get from this setup to another. The rest can change
-    /// while it runs. Only full access has to be there from the start.
+    /// while it runs, also how far it may go.
     pub fn needs_restart(&self, next: &Self) -> bool {
         let moved = next.session.is_some() && next.session != self.session;
         let went_back = next.rewind.is_some() && next.rewind != self.rewind;
         let keeps_folders = self.folders.iter().all(|one| next.folders.contains(one));
-        let has_all = |setup: &Self| setup.permissions == Permissions::FullAccess;
-        moved
-            || went_back
-            || !keeps_folders
-            || next.workspace != self.workspace
-            || has_all(next) != has_all(self)
+        moved || went_back || !keeps_folders || next.workspace != self.workspace
     }
 }
 
@@ -189,6 +311,9 @@ pub type Reply<T> = oneshot::Sender<T>;
 #[derive(Debug)]
 pub enum Command {
     Say(Message),
+    /// What the client that asked last does itself, until it says something else. Only an agent
+    /// that [takes](Agent::takes_functions) that hears it.
+    Offer(Vec<Function>),
     /// The answer to something it asked.
     Answer {
         ask: String,
@@ -199,6 +324,8 @@ pub enum Command {
     SetEffort(Option<String>),
     /// All the folders it may use, next to the one it works in.
     SetFolders(Vec<PathBuf>),
+    /// The user gave the conversation this name.
+    SetTitle(String),
     /// Tell how much of the user's plan is used up.
     AskQuota(Reply<Quota>),
     /// Answer a question without making it a part of the conversation. It can do that while it's
@@ -217,10 +344,26 @@ pub enum Command {
     },
     /// Stop one thing that it does, in the background or not.
     StopTask(String),
+    /// Tell what something in the background wrote or did so far. No answer means that it doesn't
+    /// know.
+    AskOutput {
+        task: String,
+        reply: Reply<Told>,
+    },
     /// It shouldn't wait for this call any longer. The call goes on in the background.
     LetGo(String),
     /// Stop working, but keep running. This always leads to `Finished`, `Failed`, or `Stopped`.
     Stop,
+}
+
+/// Something a client does itself when an agent calls it, as OpenAI defines a function.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Function {
+    pub name: String,
+    /// What it's for, in the client's own words.
+    pub about: String,
+    /// What it takes, as a JSON schema.
+    pub input: Value,
 }
 
 /// Something the user said.
@@ -228,6 +371,15 @@ pub enum Command {
 pub struct Message {
     pub text: String,
     pub attachments: Vec<Attachment>,
+}
+
+impl Message {
+    /// Whether this may be for the agent's program, as `/compact` is. A path isn't.
+    pub fn is_command(&self) -> bool {
+        let first = self.text.split_whitespace().next().unwrap_or_default();
+        let name = first.strip_prefix('/').unwrap_or_default();
+        !name.is_empty() && !name.contains('/')
+    }
 }
 
 /// A file that came with a message. It's with the others that the user gave, and stays there.
@@ -313,12 +465,37 @@ pub enum Answer {
     Yes,
     /// Yes, and it doesn't have to ask for that again.
     Always,
+    /// Either of those, but with this changed in the input of the call, as in RFC 7396.
+    Changed {
+        input: Value,
+        always: bool,
+    },
     /// No, and maybe what the user said about it, or wants instead.
     No(Option<String>),
+    /// Neither, because the user said something else first, which can be these words. Whatever they
+    /// say, words are never a yes.
+    Undecided(Option<String>),
     /// What the user chose, as a JSON object with an answer for each question.
     Chose(Value),
+    /// What came of a function that the client did.
+    Output(String),
     /// The user can't see any choices, so it has to ask in plain words.
     Unseen,
+}
+
+/// What an agent hears if the user said something first, and didn't decide whether it may do what it
+/// asked for.
+pub fn undecided(words: Option<&str>) -> String {
+    let then = match words {
+        Some(words) => {
+            format!("They said this first: {words}\n\nAnswer that. If this still makes sense then")
+        }
+        None => "If this still makes sense once you answered them".into(),
+    };
+    format!(
+        "The user hasn't decided about this, so it didn't happen. That's neither a yes nor a no. \
+         {then}, try it again, and they are asked again. Nothing that they write is a yes to it."
+    )
 }
 
 /// Something an agent did. What it writes and calls has the agent's own IDs, so a client can tell
@@ -339,6 +516,10 @@ pub enum Step {
     Limits(Vec<Limit>),
     /// Everything it does in the background now.
     Background(Vec<Task>),
+    /// Something in the background ended with an error, after it wrote this.
+    Broke { task: Task, output: Option<String> },
+    /// A helper in the background is done. This is what it did and said, for who still looks at it.
+    Ended { task: Task, told: Told },
     /// It starts to say or do something. It can do so without being asked, such as when something
     /// in the background is done. One that yields always says this before something new.
     Began,
@@ -391,6 +572,9 @@ pub enum Step {
     },
     /// It can't go on without an answer to each of these.
     Ask(Vec<Ask>),
+    /// The same, but it asked before Starfen ended, and the user saw it then. So it waits for them,
+    /// also if no client is there yet that can show it.
+    AskAgain(Vec<Ask>),
     /// It goes on without the answers that it asked for. What it does now is a response of its own.
     Withdrawn,
     /// While it was working, it heard the next thing that the user said, and until then it used this
@@ -415,6 +599,7 @@ impl Step {
                 | Self::Info(_)
                 | Self::Limits(_)
                 | Self::Background(_)
+                | Self::Broke { .. }
         )
     }
 }
@@ -440,6 +625,10 @@ pub struct Action {
     /// The ID of the conversation where another agent does that. A client can open it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub conversation: Option<String>,
+    /// The folder where another agent would do that, while the user decides about it. Without one,
+    /// it gets a new one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub changes: Vec<Change>,
     /// Since when it runs, in Unix time, if a client can stop only this, or let it go on in the
@@ -569,11 +758,27 @@ pub struct Ask {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Wants {
     /// Permission for the call. `always` says what it won't ask for again after [`Answer::Always`],
-    /// if it offers that.
-    Permission { always: Option<String> },
+    /// if it offers that. `can_change` is whether it takes [`Answer::Changed`].
+    Permission {
+        always: Option<String>,
+        can_change: bool,
+    },
     /// An answer to the input's `questions`: each has a `question`, a short `header`,
     /// `multiSelect`, and `options`, each with a `label` and a `description`.
     Choice,
+    /// What comes of a [`Function`] that the client does. `tool` is its name, and `input` what
+    /// the agent gives it.
+    Output,
+}
+
+impl Wants {
+    /// Permission for just this call, or for more like it if the user says `always`.
+    pub fn permission(always: Option<String>) -> Self {
+        Self::Permission {
+            always,
+            can_change: false,
+        }
+    }
 }
 
 /// What an agent tells about itself. Each kind fills in what it knows.
@@ -703,11 +908,17 @@ impl From<(&str, &str, &str)> for Shortcut {
 }
 
 /// Something it does in the background.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Hash, Serialize)]
 pub struct Task {
     /// If a call began it, this is the ID of that.
     pub id: String,
     pub description: String,
+    /// What does it, where the agent tells that.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<TaskKind>,
+    /// The whole command, if the description isn't that already.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
     pub status: TaskStatus,
     /// Unix time in seconds, if that's known.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -717,7 +928,17 @@ pub struct Task {
     pub conversation: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+/// What does something in the background.
+#[derive(Clone, Copy, Debug, PartialEq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskKind {
+    /// A command in a shell.
+    Command,
+    /// A helper: another agent that it sent off.
+    Agent,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskStatus {
     /// It runs as soon as it can.
@@ -727,6 +948,49 @@ pub enum TaskStatus {
     Waiting,
     /// It's planned for later.
     Scheduled,
+    /// It ended with an error. It's there until the user takes it away.
+    Failed,
+    /// It's over. No list has such a one: only who asks about it by itself hears this, for a while.
+    Completed,
+}
+
+/// What something in the background wrote or did so far, as far as its agent tells.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Told {
+    /// The end of what a command wrote, or what a helper said last.
+    pub output: Option<String>,
+    /// What a helper was asked for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asked: Option<String>,
+    /// What a helper did, the newest last.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<Deed>,
+}
+
+impl Told {
+    /// Only what a command wrote.
+    pub fn wrote(output: String) -> Self {
+        Self {
+            output: Some(output),
+            ..Self::default()
+        }
+    }
+}
+
+/// One thing that a helper did, or does.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Deed {
+    #[serde(flatten)]
+    pub action: Action,
+    pub status: DeedStatus,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeedStatus {
+    InProgress,
+    Completed,
+    Failed,
 }
 
 impl Task {
@@ -735,10 +999,19 @@ impl Task {
         Self {
             id,
             description,
+            kind: None,
+            command: None,
             status: TaskStatus::InProgress,
             started_at: None,
             conversation: None,
         }
+    }
+
+    /// It runs this command.
+    pub fn runs(&mut self, command: &str) {
+        let is_new = !command.is_empty() && command != self.description;
+        self.command = is_new.then(|| command.to_owned());
+        self.kind = self.kind.or(Some(TaskKind::Command));
     }
 }
 
@@ -761,6 +1034,57 @@ impl Past {
             updated_at,
         })
     }
+}
+
+/// A session that someone has open with an agent outside of Starfen.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Elsewhere {
+    pub session: Past,
+    pub workspace: PathBuf,
+    /// The app that it runs in, if anyone knows: an editor, one that runs agents, or a terminal.
+    pub app: Option<String>,
+    /// What the computer calls it while it runs. A client there can find its window with that.
+    pub process: u32,
+    pub at: At,
+    /// When it was opened there, in Unix time.
+    pub since: i64,
+    /// This goes up with everything that happens there, such as how much is written down of it.
+    pub size: u64,
+    /// Commands that go on in the background there, as far as the agent leaves a sign of them.
+    pub background: Vec<Left>,
+}
+
+/// A command in the background of such a session, and the file that it writes to. A helper there
+/// has no file like that: its agent tells what it did.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Left {
+    pub task: Task,
+    pub path: PathBuf,
+}
+
+impl Left {
+    /// Another agent that the one of the session sent off.
+    pub fn helper(mut task: Task) -> Self {
+        task.kind = Some(TaskKind::Agent);
+        let path = PathBuf::new();
+        Self { task, path }
+    }
+}
+
+/// A helper of such a session: its task, and what was said and done in it, oldest first.
+#[derive(Clone, Debug)]
+pub struct Helped {
+    pub task: Task,
+    pub items: Vec<Item>,
+}
+
+/// What an agent does there right now.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum At {
+    Work,
+    /// It can't go on before someone answers it there.
+    Question,
+    Rest,
 }
 
 #[cfg(test)]

@@ -1,13 +1,13 @@
 //! Puts files back the way they were. OpenCode keeps a copy of them from before each of its steps,
-//! but only in a Git repository.
+//! but only in a Git repository, and only of what is in its folder.
 
-use std::collections::BTreeSet;
+use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 
 use super::{
-    history::{find, messages},
+    history::{Said, find},
     list,
     server::Http,
     text,
@@ -21,38 +21,60 @@ pub async fn undo(
     message: &str,
     only_look: bool,
 ) -> Result<Vec<String>> {
-    let said = messages(http, session).await?;
-    let place = find(&said, message).context("That message is no longer there.")?;
-    let parts = || said[place..].iter().flat_map(|one| list(&one["parts"]));
-    let copies = parts().filter(|part| part["type"] == "patch");
-    let files = copies.flat_map(|part| list(&part["files"])).map(text);
-    let files: BTreeSet<_> = files.collect();
-    let files: Vec<_> = files.into_iter().collect();
-    if files.is_empty() && parts().any(has_changed) {
-        bail!("OpenCode can only put files back in a Git repository.");
+    let said = Said::all(http, session).await?;
+    let place = find(&said.messages, message).context("That message is no longer there.")?;
+    let since = &said.messages[place..];
+    let asked: Vec<_> = since.iter().filter(|one| is_user(one)).collect();
+    let newest = asked.last().context("That message is no longer there.")?;
+    let path = format!(
+        "/api/session/{session}/diff?from={message}&to={}",
+        text(&newest["id"])
+    );
+    let changes = http.get(&path).await?;
+    let root = root(&said.folder);
+    let files = list(&changes).map(|change| root.join(text(&change["file"])));
+    let files = files.map(|file| file.to_string_lossy().into_owned());
+    let files: Vec<_> = files.collect();
+    if files.is_empty() && since.iter().any(has_changed) {
+        bail!("OpenCode can only put files back that are in its folder, in a Git repository.");
     }
     if only_look || files.is_empty() {
         return Ok(files);
     }
     // It would also forget what was said since then. That's not what the user wants here, so let
     // that happen to a copy.
-    let copy = http.copy(session, None).await?;
+    let copy = text(&http.copy(session, None).await?["id"]);
     let put_back = async {
-        let said = messages(http, &copy).await?;
-        let message = said.get(place).context("The copy isn't complete.")?;
-        let message = json!({ "messageID": message["info"]["id"] });
-        let path = format!("/session/{copy}/revert");
+        let said = Said::all(http, &copy).await?;
+        let mut same = said.messages.iter().rev().filter(|one| is_user(one));
+        let message = same.nth(asked.len() - 1);
+        let message = message.context("The copy isn't complete.")?;
+        let message = json!({ "messageID": message["id"], "files": true });
+        let path = format!("/api/session/{copy}/revert/stage");
         anyhow::Ok(http.post(&path, message).await?)
     };
     let done = put_back.await;
-    http.delete(&copy).await?;
+    http.delete(&format!("/api/session/{copy}")).await?;
     done?;
     Ok(files)
 }
 
-/// Whether a part of a message changed a file.
-fn has_changed(part: &Value) -> bool {
-    let tools = ["edit", "write", "apply_patch"];
-    let is_edit = tools.iter().any(|tool| part["tool"] == *tool);
-    is_edit && part["state"]["status"] == "completed"
+fn is_user(message: &Value) -> bool {
+    message["type"] == "user"
+}
+
+/// The folder that OpenCode counts from: the one with the whole repository.
+fn root(folder: &Path) -> &Path {
+    let mut folders = folder.ancestors();
+    let root = folders.find(|folder| folder.join(".git").exists());
+    root.unwrap_or(folder)
+}
+
+/// Whether a message changed a file.
+fn has_changed(message: &Value) -> bool {
+    let tools = ["edit", "write", "patch", "apply_patch"];
+    list(&message["content"]).any(|part| {
+        let is_edit = tools.iter().any(|tool| part["name"] == *tool);
+        is_edit && part["state"]["status"] == "completed"
+    })
 }

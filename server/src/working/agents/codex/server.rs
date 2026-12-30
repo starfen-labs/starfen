@@ -1,17 +1,50 @@
 //! The connection to a `codex app-server`. That's what OpenAI's own apps talk to: requests and
 //! answers as in JSON-RPC, one per line, in both directions.
 
-use std::{env, path::Path, time::Duration};
+use std::{
+    env,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use anyhow::{Context, Result, anyhow};
 use serde_json::{Value, json};
 use tokio::{process::Command, time::timeout};
 
 use super::text;
-use crate::working::agents::process::Process;
+use crate::working::agents::{process::Process, visits::Visitor};
 
 /// How long an answer may take that someone waits for.
 const WAIT: Duration = Duration::from_secs(20);
+
+/// Says where a Codex keeps everything, if the user or an app decided that.
+pub const HOME: &str = "CODEX_HOME";
+
+/// Which Codex to start.
+#[derive(Clone)]
+pub struct Host {
+    /// A path, or a name to look up in `PATH` and the usual folders.
+    pub program: PathBuf,
+    /// The folder where it keeps everything.
+    pub home: PathBuf,
+}
+
+impl Host {
+    /// The program itself, with nothing to do yet.
+    pub fn itself(&self) -> Command {
+        let mut command = Command::new(&self.program);
+        if self.home != usual_home() {
+            command.env(HOME, &self.home);
+        }
+        command
+    }
+}
+
+/// The home of the one that the user runs in a terminal.
+pub fn usual_home() -> PathBuf {
+    let home = env::var_os(HOME).map(PathBuf::from);
+    home.unwrap_or_else(|| env::home_dir().unwrap_or_default().join(".codex"))
+}
 
 pub struct Server {
     pub process: Process,
@@ -20,8 +53,8 @@ pub struct Server {
 }
 
 impl Server {
-    pub fn start(program: &Path, folder: &Path) -> Result<Self> {
-        let mut command = Command::new(program);
+    pub fn start(host: &Host, folder: &Path) -> Result<Self> {
+        let mut command = host.itself();
         command.arg("app-server").current_dir(folder);
         Ok(Self {
             process: Process::start(command)?,
@@ -30,8 +63,8 @@ impl Server {
     }
 
     /// Start one only to look something up. Nothing runs in it.
-    pub async fn visit(program: &Path) -> Result<Self> {
-        let mut server = Self::start(program, &env::home_dir().unwrap_or_default())?;
+    pub async fn visit(host: &Host) -> Result<Self> {
+        let mut server = Self::start(host, &env::home_dir().unwrap_or_default())?;
         server.greet().await?;
         Ok(server)
     }
@@ -45,7 +78,6 @@ impl Server {
                 "experimentalApi": true,
                 "requestAttestation": false,
                 "optOutNotificationMethods": [
-                    "item/commandExecution/outputDelta",
                     "thread/settings/updated",
                     "turn/diff/updated",
                 ],
@@ -99,6 +131,22 @@ impl Server {
     pub fn refuse(&self, id: &Value) {
         let error = json!({ "code": -32601, "message": "Starfen doesn't support this." });
         self.process.tell(json!({ "id": id, "error": error }));
+    }
+}
+
+impl Visitor for Server {
+    type Host = Host;
+
+    async fn come(host: &Host) -> Result<Self> {
+        Self::visit(host).await
+    }
+
+    fn is_there(&mut self) -> bool {
+        self.process.is_running()
+    }
+
+    fn leave(self) {
+        Self::leave(self);
     }
 }
 

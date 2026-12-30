@@ -1,10 +1,14 @@
 //! Runs an agent that is a program. It reads and writes one JSON object per line.
 
 use std::{
+    cmp::Reverse,
+    collections::HashMap,
     env,
     ffi::OsStr,
+    fs,
     path::{Path, PathBuf},
     process::Stdio,
+    sync::{Mutex, PoisonError},
     time::Duration,
 };
 
@@ -45,10 +49,7 @@ impl Process {
             // Ctrl-C in Starfen's terminal is for Starfen, which then stops its agents in order.
             .process_group(0)
             .kill_on_drop(true);
-        // So its name is found in the usual folders too, and it finds there what it needs itself.
-        if let Ok(path) = env::join_paths(folders()) {
-            command.env("PATH", path);
-        }
+        find(&mut command);
         let mut child = command.spawn().with_context(|| {
             let program = command.as_std().get_program();
             format!("can't run {}", program.display())
@@ -65,6 +66,15 @@ impl Process {
             has_exited: false,
             deadline: None,
         })
+    }
+
+    /// What the computer calls it.
+    pub fn id(&self) -> Option<u32> {
+        self.child.id()
+    }
+
+    pub fn is_running(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
     }
 
     /// The next thing it says, or `None` once it's gone, or should be.
@@ -140,14 +150,49 @@ impl Process {
     }
 }
 
+/// So its name is found in the usual folders too, and it finds there what it needs itself.
+fn find(command: &mut Command) {
+    if let Ok(path) = env::join_paths(folders()) {
+        command.env("PATH", path);
+    }
+}
+
+/// Whether a program says yes, by how it ends. What it writes can be about the user, so nobody reads
+/// that. `None` if it takes too long.
+pub async fn says_yes(mut command: Command) -> Option<bool> {
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .current_dir(env::home_dir().unwrap_or_default())
+        .process_group(0)
+        .kill_on_drop(true);
+    find(&mut command);
+    let ends = timeout(PATIENCE, command.status()).await;
+    Some(ends.ok()?.ok()?.success())
+}
+
 /// Whether there is such a program. `program` is a path, or a name to look up in `PATH` and the
 /// usual folders.
 pub fn is_installed(program: &Path) -> bool {
     if program.components().count() > 1 {
         return program.is_file();
     }
-    let is_there = |folder: &PathBuf| folder.join(program).is_file();
-    folders().iter().any(is_there)
+    // Where they were the last time. Clients ask for this all the time, and looking everywhere takes
+    // much longer than looking there.
+    static PLACES: Mutex<Option<HashMap<PathBuf, PathBuf>>> = Mutex::new(None);
+    let places = || PLACES.lock().unwrap_or_else(PoisonError::into_inner);
+    let last = places().as_ref().and_then(|all| all.get(program).cloned());
+    if last.is_some_and(|place| place.is_file()) {
+        return true;
+    }
+    let mut all = folders().into_iter().map(|folder| folder.join(program));
+    let Some(place) = all.find(|place| place.is_file()) else {
+        return false;
+    };
+    let mut places = places();
+    places.get_or_insert_default().insert(program.into(), place);
+    true
 }
 
 /// Where a program is looked up by name: in `PATH`, and then in the usual folders.
@@ -165,11 +210,30 @@ fn search(path: &OsStr, home: &Path) -> Vec<PathBuf> {
             Some(rest) => home.join(rest),
             None => PathBuf::from(usual),
         };
-        if !folders.contains(&folder) {
-            folders.push(folder);
+        for folder in versions(folder) {
+            if !folders.contains(&folder) {
+                folders.push(folder);
+            }
         }
     }
     folders
+}
+
+/// The folder itself, or with a `*` in it, one for each version that is there, the newest first.
+fn versions(folder: PathBuf) -> Vec<PathBuf> {
+    let text = folder.to_string_lossy();
+    let Some((before, after)) = text.split_once("/*/") else {
+        return vec![folder];
+    };
+    let there = fs::read_dir(before).into_iter().flatten().flatten();
+    let mut there: Vec<_> = there.map(|one| one.file_name()).collect();
+    there.sort_by_cached_key(|name| {
+        let name = name.to_string_lossy();
+        let numbers = name.split(|letter: char| !letter.is_ascii_digit());
+        Reverse(numbers.flat_map(str::parse).collect::<Vec<u32>>())
+    });
+    let folders = there.iter().map(|one| Path::new(before).join(one));
+    folders.map(|folder| folder.join(after)).collect()
 }
 
 /// Write each message as one line. This has its own task, so that a program that doesn't read can't
@@ -207,5 +271,18 @@ mod tests {
         assert!(folders.contains(&PathBuf::from("/usr/local/bin")));
         let brew = folders.iter().filter(|one| one.ends_with("homebrew/bin"));
         assert_eq!(brew.count(), 1);
+    }
+
+    #[test]
+    fn whoever_has_several_versions_of_node_gets_the_newest_first() {
+        let home = tempfile::tempdir().unwrap();
+        let of = |version: &str| home.path().join(".nvm/versions/node").join(version);
+        for version in ["v9.4.0", "v26.13.0", "v26.2.0"] {
+            fs::create_dir_all(of(version).join("bin")).unwrap();
+        }
+        let mut found = search(OsStr::new(""), home.path());
+        found.retain(|folder| folder.starts_with(home.path().join(".nvm")));
+        let newest_first = ["v26.13.0", "v26.2.0", "v9.4.0"].map(|version| of(version).join("bin"));
+        assert_eq!(found, newest_first);
     }
 }

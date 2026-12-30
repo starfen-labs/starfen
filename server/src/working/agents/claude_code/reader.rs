@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use super::{info::limits, permissions, text, tools};
 use crate::{
     objects::Usage,
-    working::agent::{Compacted, Step, Task},
+    working::agent::{Compacted, Step, Task, TaskKind},
 };
 
 #[derive(Default)]
@@ -68,8 +68,10 @@ impl Reader {
             Some("session_title_changed") => vec![Step::Title(Some(text(&line["title"])))],
             Some("background_tasks_changed") => {
                 let tasks = line["tasks"].as_array().into_iter().flatten();
-                let tasks =
-                    tasks.map(|task| Task::new(text(&task["task_id"]), text(&task["description"])));
+                let tasks = tasks.map(|task| Task {
+                    kind: kind(&task["task_type"]),
+                    ..Task::new(text(&task["task_id"]), text(&task["description"]))
+                });
                 vec![Step::Background(tasks.collect())]
             }
             Some("status") => {
@@ -266,6 +268,15 @@ impl Reader {
         let (id, delta) = (text(&line["uuid"]), said.into());
         let done = Step::TextDone { id: id.clone() };
         vec![Step::Text { id, delta }, done, finished]
+    }
+}
+
+/// Whether a task is a command or a helper, as far as its type says. A workflow is helpers too.
+pub fn kind(task_type: &Value) -> Option<TaskKind> {
+    match task_type.as_str()? {
+        "local_bash" => Some(TaskKind::Command),
+        "local_agent" | "remote_agent" | "local_workflow" => Some(TaskKind::Agent),
+        _ => None,
     }
 }
 

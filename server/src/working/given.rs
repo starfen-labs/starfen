@@ -1,9 +1,14 @@
 //! Work that one agent gives another in the user's name, only as the user allowed, whatever a
 //! model wants. It's a conversation like any other, and only the user answers what it asks.
 
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use anyhow::{Context, Result};
+use futures_util::future::join_all;
 use serde_json::{Value, json};
 
 use super::{
@@ -11,6 +16,7 @@ use super::{
     agent::{About, Mode, Permissions},
     live::Responses,
     machine::Rules,
+    places::{Area, folders_of},
     request::Request,
     session::{Session, Standing},
 };
@@ -33,14 +39,19 @@ pub struct Work<'a> {
     pub to: &'a str,
     pub title: &'a str,
     pub task: &'a str,
-    /// A folder of the user: its path, or only its name. Without one, it's done in a new folder.
+    /// A folder of the user: its path, or only its name. Or the ID of other such work, to go on in
+    /// the same folder. Without one, it's done in a new folder.
     pub folder: Option<&'a str>,
+    /// Whether the user said yes to just this.
+    pub is_agreed: bool,
 }
 
 /// How it would be done.
 pub struct Way {
     /// `None` is a new one.
     pub folder: Option<PathBuf>,
+    /// The user didn't open this folder for such work, so it takes a yes from them each time.
+    pub is_closed: bool,
     /// What the agent may do there without asking the user.
     pub mode: &'static Mode,
     rules: Rules,
@@ -87,8 +98,8 @@ impl Working {
     /// Whether the user allows this, and how it would be done.
     pub fn check_work(&self, work: &Work) -> Result<Way> {
         let (about, rules) = self.taker(work.to)?;
-        let folder = work.folder.map(|wanted| self.folder_for(wanted));
-        let folder = folder.transpose()?;
+        let folder = work.folder.map(|wanted| self.folder_for(work.by, wanted));
+        let (folder, is_closed) = folder.transpose()?.unzip();
         check_words(work.task)?;
         self.check_room()?;
         let mut modes = about.permissions.iter();
@@ -96,6 +107,7 @@ impl Working {
         let mode = mode.context("the agent has this mode")?;
         Ok(Way {
             folder,
+            is_closed: is_closed == Some(true),
             mode,
             rules,
         })
@@ -103,7 +115,12 @@ impl Working {
 
     /// Have an agent begin with this.
     pub fn give(&self, work: &Work) -> Result<Given> {
-        let Way { folder, rules, .. } = self.check_work(work)?;
+        let way = self.check_work(work)?;
+        if way.is_closed && !work.is_agreed {
+            let message = "Only the user can say that work goes into this folder.";
+            return Err(Invalid::new("folder", message).into());
+        }
+        let Way { folder, rules, .. } = way;
         let title: String = work.title.chars().take(80).collect();
         let mut metadata = Metadata::default();
         metadata.set("agent", Some(work.to));
@@ -120,7 +137,7 @@ impl Working {
         let begun = self.tell(&conversation, work.task);
         if begun.is_err() {
             self.store.delete_conversation(&conversation.id)?;
-            self.tidy(&conversation.id);
+            self.workspaces.drop_empty(&conversation.id);
         }
         begun?;
         self.as_given(&conversation)
@@ -189,10 +206,12 @@ impl Working {
     pub async fn last_words(&self, given: &Given) -> Result<String> {
         let conversation = self.store.conversation(&given.conversation)?;
         let conversation = conversation.ok_or_else(|| no_such_work(&given.conversation))?;
-        let history = self.history(&conversation).await?;
-        let said = history.iter().rev().filter_map(Item::said);
-        let mut words = said.filter(|(role, _)| *role == "assistant");
-        Ok(words.next().map(|(_, text)| text).unwrap_or_default())
+        let words = self.look_back(&conversation, |items, _| {
+            let mut said = items.filter_map(Item::said);
+            said.find(|(role, _)| *role == "assistant")
+                .map(|(_, words)| words)
+        });
+        Ok(words.await?.unwrap_or_default())
     }
 
     fn as_given(&self, conversation: &Conversation) -> Result<Given> {
@@ -223,16 +242,73 @@ impl Working {
         })
     }
 
-    /// Where to do it. Starfen's own files are no place for that, because they also say what
-    /// everyone may do.
-    fn folder_for(&self, wanted: &str) -> Result<PathBuf, Invalid> {
-        let folder = self.machine().find(wanted)?;
-        let home = self.home.canonicalize().unwrap_or(self.home.clone());
-        if folder.starts_with(&home) || home.starts_with(&folder) {
-            let message = format!("Starfen keeps its own files in '{wanted}'. Choose another one.");
-            return Err(Invalid::new("folder", message));
+    /// Where to do it, and whether that takes a yes from the user.
+    fn folder_for(&self, by: &str, wanted: &str) -> Result<(PathBuf, bool)> {
+        if wanted.starts_with("conv_") {
+            let folder = self.given(by, wanted)?.workspace;
+            // Nobody opens a folder that Starfen made for just that.
+            let is_own = folder.starts_with(self.workspaces.folder());
+            let real = folder.canonicalize().unwrap_or(folder.clone());
+            return Ok((folder, !is_own && !self.machine().is_open(&real)));
         }
-        Ok(folder)
+        let machine = self.machine();
+        let folder = machine.find(wanted, &self.worked_in()?)?;
+        let is_closed = !machine.is_open(&folder);
+        let invalid = |message: String| Err(Invalid::new("folder", message).into());
+        if self.is_own(&folder) {
+            return invalid(format!(
+                "Starfen keeps its own files in '{wanted}'. Choose another one."
+            ));
+        }
+        if is_closed && self.is_kept_away(&folder) {
+            return invalid(format!("'{wanted}' is blocked, or something in it is."));
+        }
+        Ok((folder, is_closed))
+    }
+
+    /// Starfen's own files are no place to work, because they also say what everyone may do.
+    fn is_own(&self, folder: &Path) -> bool {
+        let home = self.home.canonicalize().unwrap_or(self.home.clone());
+        folder.starts_with(&home) || home.starts_with(folder)
+    }
+
+    fn is_kept_away(&self, folder: &Path) -> bool {
+        let places = self.places();
+        places.find(Area::Host, folder).is_none() || places.has_blocked(folder)
+    }
+
+    /// The folders of the user where work went on in Starfen, the latest first.
+    fn worked_in(&self) -> Result<Vec<PathBuf>> {
+        let own = self.workspaces.folder();
+        let all = self.all_work()?;
+        let all = all.iter().flat_map(|one| folders_of(one, own).take(1));
+        let mut seen = HashSet::new();
+        let all = all.filter(|one| !one.starts_with(own) && seen.insert(one.clone()));
+        Ok(all.filter_map(|one| one.canonicalize().ok()).collect())
+    }
+
+    /// Where the user's agents worked, in Starfen or not, and where it takes a yes from the user to
+    /// give work. The latest come first.
+    pub async fn closed_folders(&self, most: usize) -> Result<Vec<PathBuf>> {
+        let agents: Vec<_> = self.programs().map(|agent| agent.about().id).collect();
+        let known = join_all(agents.iter().map(|agent| self.workspaces(agent))).await;
+        let known = known.into_iter().flatten();
+        let known = known.filter_map(|one| one.canonicalize().ok());
+        let machine = self.machine();
+        let mut seen = HashSet::new();
+        let all = self.worked_in()?.into_iter().chain(known);
+        let all = all.filter(|one| {
+            let is_new = seen.insert(one.clone()) && !machine.is_open(one);
+            is_new && !self.is_own(one) && !self.is_kept_away(one)
+        });
+        Ok(all.take(most).collect())
+    }
+
+    /// From now on, work can go into this folder as into the others that the user opened.
+    pub fn open_folder(&self, folder: &Path) -> Result<()> {
+        let mut folders = self.machine().folders;
+        folders.push(folder.into());
+        self.change_machine(json!({ "folders": folders }))
     }
 
     /// Whether more of it can go on now.
@@ -268,7 +344,7 @@ impl Working {
             effort: None,
             // Nobody may be there to choose between answers. So it asks in plain words, and whoever
             // gave the work can answer.
-            can_choose: false,
+            functions: Vec::new(),
             is_aside: false,
         })?;
         Ok(())
