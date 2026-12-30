@@ -18,15 +18,20 @@ pub struct Upload {
     pub bytes: u64,
     pub created_at: i64,
     pub purpose: String,
-    /// What the file is, whatever it's called.
+    /// What the file is, whatever it's called. `inode` is 0 once a newer file has that number.
     pub device: u64,
     pub inode: u64,
 }
 
 impl Store {
+    /// A file that was just made. If an older one still has its number, that one is gone: Linux
+    /// gives the number of a deleted file to the next one. It has none now, so it isn't this one.
     pub fn add_upload(&self, upload: &Upload) -> Result<()> {
         let mut db = self.db();
         let tx = db.transaction()?;
+        let (device, inode) = (upload.device.cast_signed(), upload.inode.cast_signed());
+        let sql = "UPDATE files SET inode = 0 WHERE device = ?1 AND inode = ?2";
+        change(&tx, sql, [device, inode])?;
         change(
             &tx,
             "INSERT INTO files (id, path, bytes, created_at, purpose, device, inode)
@@ -37,8 +42,8 @@ impl Store {
                 upload.bytes.cast_signed(),
                 upload.created_at,
                 upload.purpose,
-                upload.device.cast_signed(),
-                upload.inode.cast_signed(),
+                device,
+                inode,
             ],
         )?;
         let sql = "INSERT INTO attached (file_id) VALUES (?1)";
