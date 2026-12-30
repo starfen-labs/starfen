@@ -9,6 +9,18 @@ work_email = "mia.work@example.com"
 home = "/Users/mia"
 mac = "mias-mac.example.ts.net"
 
+# What she told a Working Agent for all that it does, with something that's nobody's business, what
+# another one learned about her, and what one noted about a single project.
+told = "I design web pages. Keep your answers short."
+told_secret = "The password for the hotel: seahorse"
+learned = "Likes maps by hand."
+noted = "The map needs a bigger font."
+# What her Personal Agent makes of that, and how she corrects it.
+does = "Designs web pages"
+busy = "Plans a trip to the sea"
+wants = "Wants short answers"
+corrected = "Plans a trip to the sea with Leo"
+
 # What her agent learns about her, and what changes.
 lives = "Lives in Taipei."
 fact = "The dentist is on Friday."

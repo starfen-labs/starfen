@@ -5,9 +5,9 @@ The made-up world that tests play in: who owns the computer, their Personal Agen
 ```
 scenarios/
 ├── owners/mia.toml    who owns the computer: name, email, home, what she says about herself
-├── agents/fen.toml    her Personal Agent: name, emoji, vibe, soul, a file of its own
+├── agents/fen.toml    her Personal Agent: name, emoji, vibe, soul, a file of its own, how it looks
 ├── tasks/trip.toml    what she works on: folders, files, and what she and the agents say
-├── shared.toml        what every set has: made-up models, other hosts, a service
+├── shared.toml        what every set has: made-up models, other hosts, a service, what an app offers, a new version
 └── src/lib.rs         the reader
 ```
 
