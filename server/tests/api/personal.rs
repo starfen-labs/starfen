@@ -1,12 +1,16 @@
 //! The Personal Agent, with a stand-in for OpenAI.
 
-use std::{fs, path::PathBuf, sync::Arc, time::Duration};
+use std::{fs, os::unix::fs::symlink, path::PathBuf, sync::Arc, time::Duration};
 
 use axum::http::StatusCode;
 use jiff::{Timestamp, ToSpan};
 use scenarios::scenario;
 use serde_json::{Value, json};
-use starfen::objects::here;
+use starfen::{
+    objects::{Item, here},
+    store::Store,
+};
+use tempfile::TempDir;
 use tokio::time::sleep;
 
 use super::{
@@ -14,10 +18,46 @@ use super::{
     server::{Server, filled, folder, id, read},
 };
 
-/// A server where the user signed in, and where the agent said hello.
+/// A server where the user signed in, where the agent said hello, and where it got a light model for
+/// what it does on its own.
 pub async fn ready() -> (OpenAi, Server) {
+    ready_in(folder()).await
+}
+
+/// The same in a folder where something may be already.
+pub async fn ready_in(dir: Arc<TempDir>) -> (OpenAi, Server) {
+    let (openai, server) = signed_in(dir).await;
+    pick(&server, "chatgpt", &["models.fast"]).await;
+    let both = ["models.strong", "models.fast"].map(|one| &scenario()[one]);
+    let lines = json!({ "settings": { "strong": both, "fast": both[1..] } });
+    let (status, agent) = server.post("/v1/models/personal", lines).await;
+    assert_eq!(status, StatusCode::OK, "{agent}");
+    (openai, server)
+}
+
+/// The user lets it use these models of a place too, by what the scenario calls them.
+pub async fn pick(server: &Server, place: &str, roles: &[&str]) {
+    let (_, agent) = server.get("/v1/models/personal").await;
+    let mut models = agent["settings"]["models"].as_array().unwrap().clone();
+    let (_, places) = server.get("/v1/providers").await;
+    let mut places = places["data"].as_array().unwrap().iter();
+    let place = places.find(|one| one["id"] == place).unwrap();
+    for role in roles {
+        let mut offers = place["models"].as_array().unwrap().iter();
+        let offer = offers.find(|one| one["id"] == scenario()[*role]).unwrap();
+        let (model, name) = (&offer["id"], &offer["name"]);
+        let id = format!("{}/{}", id(place), id(offer));
+        models.push(json!({ "id": id, "provider": place["id"], "model": model, "name": name }));
+    }
+    let body = json!({ "settings": { "models": models } });
+    let (status, agent) = server.post("/v1/models/personal", body).await;
+    assert_eq!(status, StatusCode::OK, "{agent}");
+}
+
+/// A server where the user only signed in, and where the agent said hello.
+async fn signed_in(dir: Arc<TempDir>) -> (OpenAi, Server) {
     let openai = OpenAi::start().await;
-    let server = Server::start_with(folder(), &openai.address);
+    let server = Server::start_with(dir, &openai.address);
     openai.answers([vec![says(&scenario()["chat.greeting"])]]);
 
     let (_, begun) = server
@@ -83,34 +123,43 @@ async fn begin(server: &Server, text: &str) -> String {
 
 /// Say yes to what the last response asks for.
 pub async fn agree(server: &Server, response: &Value, always: bool) -> Value {
+    let yes = json!({ "approve": true, "always": always });
+    answer(server, response, yes).await.1
+}
+
+/// Answer what the last response of any agent asks for.
+pub async fn answer(server: &Server, response: &Value, mut answer: Value) -> (StatusCode, Value) {
     let ask = response["output"].as_array().unwrap().last().unwrap();
     assert_eq!(ask["type"], "mcp_approval_request", "{response:#}");
-    let yes = json!([{ "type": "mcp_approval_response", "approval_request_id": ask["id"], "approve": true, "always": always }]);
-    let request =
-        json!({ "model": "personal", "previous_response_id": response["id"], "input": yes });
-    server.post("/v1/responses", request).await.1
+    answer["type"] = json!("mcp_approval_response");
+    answer["approval_request_id"] = ask["id"].clone();
+    let request = json!({ "model": response["model"], "previous_response_id": response["id"], "input": [answer] });
+    server.post("/v1/responses", request).await
 }
 
 /// The folder with what it knows.
-fn home(server: &Server) -> PathBuf {
+pub fn home(server: &Server) -> PathBuf {
     server.dir.path().join("agents/personal/home")
 }
 
+/// The file with what it learned.
+pub const MEMORY: &str = "memory/timeline/MEMORY.md";
+
 /// The file with its notes of a day, such as 1 for yesterday.
-fn notes(ago: i32) -> String {
+pub fn notes(ago: i32) -> String {
     let day = here().date().checked_sub(ago.days()).unwrap();
-    format!("memory/{day}.md")
+    format!("memory/timeline/{day}.md")
 }
 
 /// What comes first in a request to OpenAI.
-fn head(asked: &Value) -> &str {
+pub fn head(asked: &Value) -> &str {
     let first = &asked["input"][0];
     assert_eq!(first["role"], "developer", "{first}");
     first["content"][0]["text"].as_str().unwrap()
 }
 
 /// All messages in a request after that, without the time when they came.
-fn messages(asked: &Value) -> Vec<String> {
+pub fn messages(asked: &Value) -> Vec<String> {
     let items = asked["input"].as_array().unwrap()[1..].iter();
     let messages = items.filter(|item| item["type"] == "message");
     let last = |item: &Value| item["content"].as_array().unwrap().last().cloned();
@@ -120,7 +169,7 @@ fn messages(asked: &Value) -> Vec<String> {
 
 #[tokio::test]
 async fn after_signing_in_it_says_hello() {
-    let (openai, server) = ready().await;
+    let (openai, server) = signed_in(folder()).await;
     let (_, models) = server.get("/v1/models").await;
     assert_eq!(models["data"][0]["id"], "personal");
     let (_, agent) = server.get("/v1/models/personal").await;
@@ -129,8 +178,12 @@ async fn after_signing_in_it_says_hello() {
         agent["models"][0]["efforts"],
         json!(["low", "medium", "high"])
     );
-    assert_eq!(agent["models"][1]["model"], &scenario()["models.fast"]);
-    assert_eq!(agent["settings"]["effort"], "medium");
+    // OpenAI begins with this one, and nobody says which one is light. So it's for everything.
+    let settings = &agent["settings"];
+    let strong = json!([filled("chatgpt/{models.strong}")]);
+    assert_eq!(agent["models"].as_array().unwrap().len(), 1);
+    assert_eq!((&settings["strong"], &settings["fast"]), (&strong, &strong));
+    assert_eq!(settings["effort"], "medium");
 
     let (_, providers) = server.get("/v1/providers").await;
     assert_eq!(providers["data"][0]["status"], "ready");
@@ -153,6 +206,26 @@ async fn after_signing_in_it_says_hello() {
         server.get("/v1/providers").await.1["data"][0]["status"],
         "ready"
     );
+}
+
+#[tokio::test]
+async fn a_client_can_wait_for_the_user_itself() {
+    let openai = OpenAi::start().await;
+    let server = Server::start_with(folder(), &openai.address);
+    let begin = async |body: Value| server.post("/v1/providers/chatgpt/sign-in", body).await;
+    let page = async |body: Value| begin(body).await.1["url"].as_str().unwrap().to_owned();
+    let back =
+        |port: &str| format!("&redirect_uri=http%3A%2F%2F127.0.0.1%3A{port}%2Fauth%2Fcallback&");
+    assert!(page(json!({})).await.contains(&back("7827")));
+    let waits = page(json!({ "port": 52100 })).await;
+    assert!(waits.contains(&back("52100")), "{waits}");
+    assert_eq!(begin(json!({ "port": 0 })).await.0, StatusCode::BAD_REQUEST);
+
+    // It brings what the browser asked it for.
+    let back = openai.agree(&waits, account("owner.email"));
+    server.file("GET", &back, &[]).await;
+    let shown = server.get("/v1/providers").await.1;
+    assert_eq!(shown["data"][0]["status"], "ready");
 }
 
 #[tokio::test]
@@ -225,7 +298,7 @@ async fn each_chatgpt_account_is_a_source_of_its_own() {
         "Okay."
     );
 
-    // Someone else comes in beside them, and brings their best model.
+    // Someone else comes in beside them, and brings the model that it begins with.
     let back = openai.agree(&second, account("owner.work_email"));
     server.file("GET", &back, &[]).await;
     let now = all().await;
@@ -352,6 +425,25 @@ async fn it_remembers_and_plans() {
         (&plan["title"], &plan["when"]),
         (&json!("News"), &json!("On weekdays at 8:00"))
     );
+    let next = plan["next"].as_i64().unwrap();
+    // A calendar gets all the times of a week or a month. It's the same clock that wakes it up.
+    assert!(plan["times"].is_null(), "only if a client asks for them");
+    let week = async |from: i64, to: i64| {
+        let path = format!("/v1/models/personal?from={from}&to={to}");
+        server.get(&path).await
+    };
+    let now = here().timestamp().as_second();
+    let days = 24 * 60 * 60;
+    let (status, agent) = week(now - 7 * days, now + 7 * days).await;
+    assert_eq!(status, StatusCode::OK, "{agent}");
+    let times = agent["automations"][id]["times"].as_array().unwrap();
+    assert_eq!((times.len(), &times[0]), (5, &json!(next)), "{times:?}");
+    for (from, to) in [(now, now), (now, now + 101 * days), (i64::MIN, i64::MAX)] {
+        let (status, answer) = week(from, to).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    }
+    let (status, _) = server.get("/v1/models/personal?from=1").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
 
     // The model hears what came of its calls, and gets its thoughts back.
     let asked = &openai.asked()[2];
@@ -381,19 +473,6 @@ async fn it_remembers_and_plans() {
         written.replace(&scenario()["owner.name"], &scenario()["owner.nickname"])
     );
 
-    // The plan it came with stays as it is. Changed into a plan for once, it would be gone after that.
-    let tonight = json!({ "id": "tidy", "title": &scenario()["plans.tidy_title"], "task": &scenario()["plans.tidy"], "at": "2099-01-01 23:00" });
-    openai.answers([
-        vec![calls("automation", "plan", tonight)],
-        vec![says(&scenario()["chat.separately"])],
-    ]);
-    let response = say(&server, &scenario()["chat.tidy_tonight"]).await;
-    assert_eq!(response["output"][0]["status"], "failed", "{response:#}");
-    let heard = openai.asked().pop().unwrap().to_string();
-    assert!(heard.contains("stays as it is"), "{heard}");
-    let (_, agent) = server.get("/v1/models/personal").await;
-    assert_eq!(agent["automations"]["tidy"]["when"], "Every day at 4:30");
-
     // The user can take it away again.
     let (_, agent) = server
         .post(
@@ -405,42 +484,92 @@ async fn it_remembers_and_plans() {
 }
 
 #[tokio::test]
-async fn the_user_chooses_when_it_tidies_up() {
-    let (_openai, server) = ready().await;
-    let tidy = async |change: Value| {
-        let body = json!({ "automations": { "tidy": change } });
+async fn every_plan_can_be_changed_and_called_off() {
+    let (openai, server) = ready().await;
+    let change = async |id: &str, change: Value| {
+        let body = json!({ "automations": { id: change } });
         server.post("/v1/models/personal", body).await
     };
+    let does = async |tool: &str, input: Value| {
+        openai.answers([
+            vec![calls("automation", tool, input)],
+            vec![says(&scenario()["chat.got_it"])],
+        ]);
+        let response = say(&server, &scenario()["chat.tidy_nightly"]).await;
+        assert_eq!(response["output"][0]["status"], "completed", "{response:#}");
+        server.get("/v1/models/personal").await.1["automations"].clone()
+    };
+    // Nothing is planned until someone wants that.
     let (_, agent) = server.get("/v1/models/personal").await;
-    assert_eq!(agent["automations"]["tidy"]["at"], "04:30");
+    assert_eq!(agent["automations"], json!({}));
+    assert!(head(&openai.asked()[0]).contains("# Your plans\n\nThere are none yet."));
 
-    let (status, agent) = tidy(json!({ "at": "3:05" })).await;
-    assert_eq!(status, StatusCode::OK, "{agent}");
-    let (_, agent) = server.get("/v1/models/personal").await;
-    let moved = &agent["automations"]["tidy"];
+    let nightly = json!({ "title": &scenario()["plans.tidy_title"], "task": &scenario()["plans.tidy"], "cron": "30 4 * * *" });
+    let plans = does("plan", nightly).await;
+    let (id, plan) = plans.as_object().unwrap().iter().next().unwrap();
+    let parts: Vec<_> = plan.as_object().unwrap().keys().collect();
     assert_eq!(
-        (&moved["at"], &moved["when"]),
-        (&json!("03:05"), &json!("Every day at 3:05"))
+        parts,
+        ["title", "task", "when", "cron", "on", "next", "last"]
     );
-    assert_eq!(moved["on"], true, "{moved}");
-    let next = Timestamp::from_second(moved["next"].as_i64().unwrap()).unwrap();
+    assert_eq!(plan["when"], "Every day at 4:30");
+
+    // The user changes what it's called, what it's for, and when it comes.
+    let earlier =
+        json!({ "title": "News", "task": &scenario()["plans.news"], "cron": "5 3 * * *" });
+    let (status, agent) = change(id, earlier.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{agent}");
+    let plan = &agent["automations"][id];
+    for (part, new) in earlier.as_object().unwrap() {
+        assert_eq!(&plan[part], new, "{plan}");
+    }
+    let next = Timestamp::from_second(plan["next"].as_i64().unwrap()).unwrap();
     let next = next.to_zoned_datetime(here().time_zone().clone());
     assert_eq!((next.hour(), next.minute()), (3, 5));
 
-    // Only to a time of day, and only that one.
-    for at in ["25:00", "noon", ""] {
-        let (status, error) = tidy(json!({ "at": at })).await;
+    // If anything is wrong, nothing changes.
+    for wrong in [
+        json!({ "title": "Tea", "cron": "tomorrow" }),
+        json!({ "title": "Tea", "at": "2020-01-01 08:00" }),
+        json!({ "title": "Tea", "at": "2099-01-01 08:00", "cron": "0 8 * * *" }),
+        json!({ "title": "Tea", "task": " " }),
+        json!({ "title": "Tea", "next": 1 }),
+    ] {
+        let (status, error) = change(id, wrong).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+        assert_eq!(error["error"]["param"], "automations", "{error}");
     }
-    let body = json!({ "automations": { "other": { "at": "03:00" } } });
-    let (status, error) = server.post("/v1/models/personal", body).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
-
-    // Switched off, it keeps its time.
-    tidy(json!({ "on": false })).await;
     let (_, agent) = server.get("/v1/models/personal").await;
-    assert_eq!(agent["automations"]["tidy"]["on"], false);
-    assert_eq!(agent["automations"]["tidy"]["at"], "03:05");
+    assert_eq!(&agent["automations"][id], plan);
+
+    // Switched off, it keeps its time, and doesn't come.
+    change(id, json!({ "on": false })).await;
+    let now = here().timestamp().as_second();
+    let day = format!("from={now}&to={}", now + 24 * 60 * 60);
+    let (_, agent) = server.get(&format!("/v1/models/personal?{day}")).await;
+    let off = &agent["automations"][id];
+    assert_eq!((&off["times"], &off["on"]), (&json!([]), &json!(false)));
+    assert_eq!(off["cron"], "5 3 * * *");
+
+    // The agent changes it as well, but it can't switch it on again.
+    let once = json!({ "id": id, "title": "Tea", "task": &scenario()["plans.remind"], "at": "2099-01-01 23:00" });
+    let plans = does("plan", once).await;
+    assert_eq!(
+        [&plans[id]["title"], &plans[id]["when"], &plans[id]["cron"]],
+        [&json!("Tea"), &json!("Once"), &Value::Null]
+    );
+    assert_eq!(plans[id]["on"], false);
+    assert_eq!(does("cancel", json!({ "id": id })).await, json!({}));
+
+    // What the user takes away stays away.
+    let again = json!({ "title": "News", "task": &scenario()["plans.news"], "cron": "0 8 * * *" });
+    let plans = does("plan", again).await;
+    let id = plans.as_object().unwrap().keys().next().unwrap();
+    let (_, agent) = change(id, Value::Null).await;
+    assert_eq!(agent["automations"], json!({}));
+    let server = server.restart().await;
+    let (_, agent) = server.get("/v1/models/personal").await;
+    assert_eq!(agent["automations"], json!({}));
 }
 
 #[tokio::test]
@@ -450,26 +579,23 @@ async fn it_corrects_and_forgets_what_it_wrote_down() {
     let day = "# Some day\n- 14:05 Interview 12/22 14:00\n- 20:10 A friend recommended Deep Work\n";
     fs::write(home.join(&old), day).unwrap();
     let memory = "# Memory\n\n- Expenses are due before the 25th\n- Interview 12/22 14:00\n";
-    fs::write(home.join("MEMORY.md"), memory).unwrap();
+    fs::write(home.join(MEMORY), memory).unwrap();
     let edit = |input: Value| calls("memory", "edit", input);
 
     openai.answers([
         vec![edit(
-            json!({ "file": "MEMORY.md", "old": "12/22", "new": "12/23" }),
+            json!({ "file": MEMORY, "old": "12/22", "new": "12/23" }),
         )],
         vec![says("Done.")],
     ]);
     say(&server, &scenario()["memory.event"]).await;
-    assert_eq!(
-        read(&home.join("MEMORY.md")),
-        memory.replace("12/22", "12/23")
-    );
+    assert_eq!(read(&home.join(MEMORY)), memory.replace("12/22", "12/23"));
 
     // It finds out where that is, also in old notes, and takes it out there.
     openai.answers([
         vec![calls("memory", "recall", json!({ "query": "interview" }))],
         vec![
-            edit(json!({ "file": "MEMORY.md", "old": "Interview 12/23 14:00" })),
+            edit(json!({ "file": MEMORY, "old": "Interview 12/23 14:00" })),
             edit(json!({ "file": old, "old": "- 14:05 Interview 12/22 14:00" })),
         ],
         vec![says("Forgotten.")],
@@ -477,13 +603,13 @@ async fn it_corrects_and_forgets_what_it_wrote_down() {
     let response = say(&server, &scenario()["memory.forget"]).await;
     let found = response["output"][0]["output"].as_str().unwrap();
     for line in [
-        "MEMORY.md: - Interview 12/23 14:00".to_owned(),
+        format!("{MEMORY}: - Interview 12/23 14:00"),
         format!("{old}: - 14:05 Interview 12/22 14:00"),
     ] {
         assert!(found.lines().any(|one| one == line), "{found}");
     }
     assert_eq!(
-        read(&home.join("MEMORY.md")),
+        read(&home.join(MEMORY)),
         "# Memory\n\n- Expenses are due before the 25th\n"
     );
     let left = "# Some day\n- 20:10 A friend recommended Deep Work\n";
@@ -507,7 +633,7 @@ async fn it_corrects_and_forgets_what_it_wrote_down() {
     assert!(second.starts_with("There are no notes of that day."));
     let head = head(&openai.asked().pop().unwrap()).to_owned();
     assert!(
-        head.contains("`MEMORY.md`\n\n- Expenses are due before the 25th")
+        head.contains(&format!("`{MEMORY}`\n\n- Expenses are due before the 25th"))
             && !head.contains("Deep Work")
     );
 }
@@ -516,7 +642,7 @@ async fn it_corrects_and_forgets_what_it_wrote_down() {
 async fn it_finds_what_it_wrote_down_however_often_that_was_said() {
     let (openai, server) = ready().await;
     let memory = "# Memory\n\n- Interview 12/22 14:00\n";
-    fs::write(home(&server).join("MEMORY.md"), memory).unwrap();
+    fs::write(home(&server).join(MEMORY), memory).unwrap();
     for _ in 0..20 {
         say(&server, &scenario()["memory.event_question"]).await;
     }
@@ -528,7 +654,7 @@ async fn it_finds_what_it_wrote_down_however_often_that_was_said() {
     let response = say(&server, "Forget that").await;
     let found = response["output"][0]["output"].as_str().unwrap();
     let (first, rest) = found.split_once('\n').unwrap();
-    assert_eq!(first, "MEMORY.md: - Interview 12/22 14:00");
+    assert_eq!(first, format!("{MEMORY}: - Interview 12/22 14:00"));
     let question = &scenario()["memory.event_question"];
     assert_eq!(rest.matches(question).count(), 20, "{rest}");
     assert!(!found.contains("More exact words"), "{found}");
@@ -536,7 +662,7 @@ async fn it_finds_what_it_wrote_down_however_often_that_was_said() {
     // If more has these words than it gets, it hears that. Otherwise it would take this for all.
     let lines: Vec<_> = (1..=25).map(|at| format!("- Interview {at}")).collect();
     let memory = format!("# Memory\n\n{}\n", lines.join("\n"));
-    fs::write(home(&server).join("MEMORY.md"), memory).unwrap();
+    fs::write(home(&server).join(MEMORY), memory).unwrap();
     openai.answers([
         vec![calls("memory", "recall", json!({ "query": "interview" }))],
         vec![says("OK.")],
@@ -545,7 +671,7 @@ async fn it_finds_what_it_wrote_down_however_often_that_was_said() {
     let found = response["output"][0]["output"].as_str().unwrap();
     let lines: Vec<_> = found.lines().collect();
     assert_eq!(lines.len(), 20 + 20 + 1, "{found}");
-    assert_eq!(lines[19], "MEMORY.md: - Interview 20");
+    assert_eq!(lines[19], format!("{MEMORY}: - Interview 20"));
     assert_eq!(
         lines[40],
         "(5 more lines in your files have these words, and more was said with them. More exact \
@@ -558,16 +684,18 @@ async fn it_only_changes_its_own_files() {
     let (openai, server) = ready().await;
     let home = home(&server);
     let all = || {
-        let files = ["IDENTITY.md", "MEMORY.md", "../settings.json"];
+        let files = ["IDENTITY.md", MEMORY, "../settings.json"];
         let files = files.map(|name| read(&home.join(name)));
-        (files, fs::read_dir(home.join("memory")).unwrap().count())
+        let notes = fs::read_dir(home.join("memory/timeline")).unwrap();
+        (files, notes.count())
     };
     let before = all();
     let names = [
         "../settings.json",
-        "memory/../../settings.json",
+        "memory/timeline/../../../settings.json",
         "/etc/hosts",
-        filled("memory/{agent.topic}"),
+        "MEMORY.md",
+        filled("memory/timeline/{agent.topic}"),
         &notes(-1),
         "",
     ];
@@ -589,12 +717,16 @@ async fn it_only_changes_its_own_files() {
     assert_eq!(all(), before);
 
     // If the user puts a file there, it's one of its own.
-    fs::write(home.join(filled("memory/{agent.topic}")), "- Dune\n").unwrap();
-    let add = json!({ "file": filled("memory/{agent.topic}"), "new": "Emma" });
+    fs::write(
+        home.join(filled("memory/timeline/{agent.topic}")),
+        "- Dune\n",
+    )
+    .unwrap();
+    let add = json!({ "file": filled("memory/timeline/{agent.topic}"), "new": "Emma" });
     openai.answers([vec![calls("memory", "edit", add)], vec![says("Sure.")]]);
     say(&server, &scenario()["memory.too"]).await;
     assert_eq!(
-        read(&home.join(filled("memory/{agent.topic}"))),
+        read(&home.join(filled("memory/timeline/{agent.topic}"))),
         "- Dune\n- Emma\n"
     );
 }
@@ -622,77 +754,6 @@ async fn it_becomes_what_the_user_wants() {
     server.post("/v1/responses", request).await;
     let asked = openai.asked().pop().unwrap();
     assert!(head(&asked).contains("`SOUL.md`") && head(&asked).contains("- Playful, warm, and"));
-}
-
-#[tokio::test]
-async fn it_tidies_up_what_it_has_not_seen_yet() {
-    let openai = OpenAi::start().await;
-    let dir = folder();
-    let home = dir.path().join("agents/personal/home");
-    fs::create_dir_all(home.join("memory")).unwrap();
-    for ago in [1, 3, 9] {
-        fs::write(home.join(notes(ago)), format!("- Tea {ago}\n")).unwrap();
-    }
-    // The last time was four days ago, because the computer was off.
-    let now = here().timestamp().as_second();
-    let soon = jiff::Timestamp::from_second(now + 3).unwrap();
-    let plans = json!({
-        "automations": [{
-            // The words it came with until 2026-12-21.
-            "id": "tidy", "title": "Tidy up its memory", "task": "Go through your notes since the last time. Take over what's about the user into `USER.md`, and what else will matter later into `MEMORY.md`. Merge what's there twice, and drop what's no longer true. The notes stay as they are. The user doesn't need to hear about this.",
-            "when": { "at": soon.to_string() }, "exact": true, "next": now + 3, "last": now - 4 * 86_400,
-        }],
-        "woke_at": now,
-        "spoke_at": now,
-    });
-    let path = dir.path().join("agents/personal/automations.json");
-    fs::write(path, plans.to_string()).unwrap();
-    // These settings are from when each use had a model of its own.
-    let settings = json!({ "effort": { "min": "low", "max": "xhigh" }, "uses": { "memory": { "model": "strong", "effort": "high" } } });
-    let path = dir.path().join("agents/personal/settings.json");
-    fs::write(path, settings.to_string()).unwrap();
-    let server = Server::start_with(dir, &openai.address);
-    let edit = |input: Value| calls("memory", "edit", input);
-    openai.answers([
-        vec![says("Hello!")],
-        vec![calls("memory", "read", json!({ "file": notes(3) }))],
-        vec![
-            edit(json!({ "file": "USER.md", "new": filled("- {memory.likes}") })),
-            edit(json!({ "file": "MEMORY.md", "new": "- Buy more tea" })),
-            edit(json!({ "file": notes(3), "old": "- Tea 3" })),
-            edit(json!({ "file": notes(1), "old": "Tea", "new": "Coffee" })),
-        ],
-        vec![says("Done.")],
-    ]);
-    let begun = server.post("/v1/providers/chatgpt/sign-in", json!({}));
-    let back = openai.agree(
-        begun.await.1["url"].as_str().unwrap(),
-        account("owner.email"),
-    );
-    server.file("GET", &back, &[]).await;
-    until(&server, |items| {
-        items.iter().any(|item| item["action"]["type"] == "wake")
-    })
-    .await;
-
-    let asked = &openai.asked()[1];
-    assert_eq!(asked["model"], &scenario()["models.fast"]);
-    assert!(head(asked).contains(&format!("`{}`\n\n- Tea 1", notes(1))));
-    let task = messages(asked).pop().unwrap();
-    assert!(
-        task.contains(&format!("read them first: {}\n", notes(3))),
-        "{task}"
-    );
-    assert!(
-        task.contains("Then look ahead, and plan any check-ins"),
-        "{task}"
-    );
-    assert!(read(&server.dir.path().join("USER.md")).ends_with(filled("\n- {memory.likes}\n")));
-    assert!(read(&home.join("MEMORY.md")).ends_with("\n- Buy more tea\n"));
-
-    // Its notes are still there, whatever it tried.
-    let [three, one] = [3, 1].map(|ago| read(&home.join(notes(ago))));
-    assert_eq!((&*three, &*one), ("- Tea 3\n", "- Tea 1\n"));
 }
 
 #[tokio::test]
@@ -744,7 +805,7 @@ async fn it_wakes_up_by_itself() {
     assert_eq!(openai.asked()[3]["reasoning"]["effort"], "medium");
     // It came only once.
     let (_, agent) = server.get("/v1/models/personal").await;
-    assert_eq!(agent["automations"].as_object().unwrap().len(), 1);
+    assert_eq!(agent["automations"], json!({}));
 }
 
 #[tokio::test]
@@ -971,7 +1032,7 @@ async fn any_server_that_speaks_the_same_way_will_do() {
 #[tokio::test]
 async fn what_a_model_read_once_stays_the_same() {
     let (openai, server) = ready().await;
-    let edit = json!({ "file": "MEMORY.md", "new": filled("- {memory.likes}.") });
+    let edit = json!({ "file": MEMORY, "new": filled("- {memory.likes}.") });
     openai.answers([
         vec![calls("memory", "edit", edit)],
         vec![says(&scenario()["chat.keep_in_mind"])],
@@ -1042,7 +1103,7 @@ async fn the_user_can_have_it_summed_up() {
     );
     assert!(read(&home(&server).join(notes(0))).contains(filled("{memory.likes}.")));
     let (_, agent) = server.get("/v1/models/personal").await;
-    assert_eq!(agent["automations"].as_object().unwrap().len(), 1);
+    assert_eq!(agent["automations"], json!({}));
     let items = until(&server, |items| items.len() == 4).await;
     assert_eq!(items[3]["id"], item["id"]);
 
@@ -1276,6 +1337,183 @@ async fn it_uses_skills_and_writes_them_if_the_user_agrees() {
 }
 
 #[tokio::test]
+async fn a_skill_can_be_put_away_and_come_back() {
+    let (openai, server) = ready().await;
+    let folder = server.dir.path().join("agents/personal/skills");
+    let s = scenario();
+    let (name, more) = (&s["skill.name"], &s["skill.more"]);
+    let skill = s.fill("---\ndescription: {skill.use}\n---\n{skill.first}");
+    fs::create_dir_all(folder.join(name)).unwrap();
+    fs::write(folder.join(name).join("SKILL.md"), skill).unwrap();
+    fs::write(folder.join(name).join(more), "").unwrap();
+    let list = async |query: &str| {
+        let path = format!("/v1/skills?order=asc{query}");
+        server.get(&path).await.1["data"].clone()
+    };
+    let end = |response: &Value| {
+        response["output"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()
+            .clone()
+    };
+
+    // The agent writes one more, and then changes a part of it.
+    let text = s.fill("- {skill.brief}\n- {skill.long}");
+    let new = json!({ "name": "report", "description": &s["skill.report"], "text": text });
+    openai.answers([
+        vec![calls("skills", "write", new)],
+        vec![says(&s["chat.learned"])],
+    ]);
+    let response = say(&server, &s["chat.remember_report"]).await;
+    agree(&server, &response, false).await;
+    let part = json!({ "name": "report", "old": &s["skill.long"] });
+    openai.answers([
+        vec![calls("skills", "write", part)],
+        vec![says(&s["chat.learned"])],
+    ]);
+    let response = say(&server, &s["chat.even_shorter"]).await;
+    let changes = end(&response)["action"]["changes"].clone();
+    assert_eq!(changes[0]["diff"], s.fill("-- {skill.long}"), "{changes:#}");
+    agree(&server, &response, false).await;
+    // What it was can still be seen when it's no longer there.
+    let items = until(&server, |_| true).await;
+    let mut written = items.iter().filter(|item| item["name"] == "write");
+    assert_eq!(written.next_back().unwrap()["action"]["changes"], changes);
+    let written = fs::read_to_string(folder.join("report/SKILL.md")).unwrap();
+    assert!(
+        written.ends_with(&s.fill("\n\n- {skill.brief}\n")),
+        "{written}"
+    );
+
+    // A plan needs it, and it's used once.
+    let plan = json!({ "title": "Report", "task": "Use `report`.", "cron": "0 8 * * *" });
+    let open = json!({ "name": "report" });
+    openai.answers([
+        vec![
+            calls("automation", "plan", plan),
+            calls("skills", "open", open.clone()),
+        ],
+        vec![says(&s["chat.will"])],
+    ]);
+    say(&server, &s["chat.later"]).await;
+    let all = list("").await;
+    let about = |one: &Value| {
+        let written_by = one["written_by"].as_str().unwrap().to_owned();
+        (
+            one["id"].clone(),
+            written_by,
+            one["uses"].clone(),
+            one["used_at"].is_i64(),
+        )
+    };
+    let about: Vec<_> = all.as_array().unwrap().iter().map(about).collect();
+    let expected = [
+        (json!(name), "user".to_owned(), json!(0), false),
+        (json!("report"), "agent".to_owned(), json!(1), true),
+    ];
+    assert_eq!(about, expected, "{all:#}");
+    let plans = server.get("/v1/models/personal").await.1["automations"].clone();
+    let plans: Vec<_> = plans.as_object().unwrap().keys().collect();
+    assert_eq!(all[1]["automations"], json!(plans), "{all:#}");
+    let (_, one) = server.get(&format!("/v1/skills/{name}")).await;
+    assert_eq!(
+        (&one["text"], &one["files"]),
+        (&json!(&s["skill.first"]), &json!([more]))
+    );
+
+    // It can put one away if the user agrees, who hears what needs it. Then nothing is left of it
+    // for the agent.
+    openai.answers([
+        vec![calls("skills", "remove", open.clone())],
+        vec![says(&s["chat.got_it"])],
+    ]);
+    let response = say(&server, &s["chat.forget_report"]).await;
+    let ask = end(&response);
+    assert_eq!(ask["action"]["about"], "report (put away)", "{ask:#}");
+    assert_eq!(
+        ask["action"]["reason"], "Used in the plan “Report”.",
+        "{ask:#}"
+    );
+    assert!(folder.join("report").exists());
+    agree(&server, &response, false).await;
+    assert!(!folder.join("report").exists());
+    openai.answers([
+        vec![calls("skills", "open", open)],
+        vec![says(&s["chat.cant"])],
+    ]);
+    let response = say(&server, &s["chat.once_more"]).await;
+    let error = &response["output"][0]["error"]["content"][0]["text"];
+    assert_eq!(error, "There's no skill called 'report'.", "{response:#}");
+
+    // The user finds it, with all that's known about it, and can bring it back.
+    let away = list("&put_away=true").await[0].clone();
+    let id = away["id"].as_str().unwrap();
+    assert!(
+        id.starts_with("report~") && away["put_away_at"].is_i64(),
+        "{away:#}"
+    );
+    assert_eq!(
+        (&away["name"], &away["uses"]),
+        (&json!("report"), &json!(1))
+    );
+    let path = format!("/v1/skills/{id}");
+    let (_, one) = server.get(&path).await;
+    assert_eq!(one["text"], s.fill("- {skill.brief}"));
+    let change =
+        async |path: &str, put_away: bool| server.post(path, json!({ "put_away": put_away })).await;
+    let (status, back) = change(&path, false).await;
+    assert_eq!((status, &back["id"]), (StatusCode::OK, &json!("report")));
+    assert_eq!(
+        (&back["written_by"], &back["uses"]),
+        (&json!("agent"), &json!(1))
+    );
+    assert!(back["put_away_at"].is_null() && folder.join("report/SKILL.md").exists());
+
+    // Only what's put away can be deleted, and it takes no other one's place.
+    let (status, _) = server.delete("/v1/skills/report").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (_, away) = change("/v1/skills/report", true).await;
+    let path = format!("/v1/skills/{}", away["id"].as_str().unwrap());
+    // Nothing more happens the second time.
+    assert_eq!(change(&path, true).await.1["id"], away["id"]);
+    fs::create_dir_all(folder.join("report")).unwrap();
+    assert_eq!(change(&path, false).await.0, StatusCode::BAD_REQUEST);
+    let (status, gone) = server.delete(&path).await;
+    assert_eq!(
+        (status, &gone["object"]),
+        (StatusCode::OK, &json!("skill.deleted"))
+    );
+    assert_eq!(list("&put_away=true").await, json!([]));
+    for path in [&*path, "/v1/skills/..", "/v1/skills/.archive"] {
+        assert_eq!(server.get(path).await.0, StatusCode::NOT_FOUND, "{path}");
+        assert_eq!(change(path, false).await.0, StatusCode::NOT_FOUND, "{path}");
+        assert_eq!(server.delete(path).await.0, StatusCode::NOT_FOUND, "{path}");
+    }
+
+    // Of one that's only a link, nothing but the link goes.
+    let elsewhere = server.dir.path().join("elsewhere");
+    fs::rename(folder.join(name), &elsewhere).unwrap();
+    symlink(&elsewhere, folder.join(name)).unwrap();
+    let (_, away) = change(&format!("/v1/skills/{name}"), true).await;
+    assert_eq!(away["text"], json!(&s["skill.first"]));
+    let path = format!("/v1/skills/{}", away["id"].as_str().unwrap());
+    assert_eq!(server.delete(&path).await.0, StatusCode::OK);
+    assert!(elsewhere.join("SKILL.md").exists() && list("").await == json!([]));
+
+    // It hears that there are none any more.
+    openai.answers([vec![says(&s["chat.cant"])]]);
+    say(&server, &s["chat.once_more"]).await;
+    let asked = openai.asked().pop().unwrap()["input"].to_string();
+    let last = asked.rfind("# Your skills").map(|at| &asked[at..]);
+    assert!(
+        last.is_some_and(|text| text.contains("There are none yet.")),
+        "{asked}"
+    );
+}
+
+#[tokio::test]
 async fn the_user_can_say_more_while_it_writes() {
     let (openai, server) = ready().await;
     let note = json!({ "file": "USER.md", "new": filled("- {memory.likes}") });
@@ -1386,4 +1624,108 @@ async fn stopping_it_also_stops_what_it_has_not_heard() {
         say(&server, &scenario()["chat.go_on"]).await["status"],
         "completed"
     );
+}
+
+/// All that clients see of a conversation, some at a time, in this order.
+async fn all_pages(server: &Server, path: &str, order: &str, limit: usize) -> Vec<Value> {
+    let mut all: Vec<Value> = Vec::new();
+    loop {
+        let after = all.last().map(|last| format!("&after={}", id(last)));
+        let after = after.unwrap_or_default();
+        let page = format!("{path}/items?order={order}&limit={limit}{after}");
+        let (status, page) = server.get(&page).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        all.extend_from_slice(page["data"].as_array().unwrap());
+        if page["has_more"] == false {
+            return all;
+        }
+        assert_eq!(page["data"].as_array().unwrap().len(), limit);
+    }
+}
+
+#[tokio::test]
+async fn a_long_conversation_is_read_from_its_end() {
+    let (_openai, server) = ready().await;
+    let home = server.get("/v1/models/personal").await.1["conversation"].clone();
+    let home = home.as_str().unwrap();
+    // Weeks of it: the user asks, or it wakes up by itself. Then it uses tools, and says something.
+    let store = Store::open(&server.dir.path().join("starfen.db")).unwrap();
+    let s = scenario();
+    let says = |role: &str, words: &str| json!([{ "type": if role == "user" { "input_text" } else { "output_text" }, "text": words }]);
+    for n in 0..60 {
+        let is_alone = n % 3 == 2;
+        let begins = match is_alone {
+            true => json!({ "role": "developer", "wake": { "alone": true, "about": "Tea" } }),
+            false => json!({ "role": "user", "content": says("user", &s["chat.question"]) }),
+        };
+        let mut items = vec![begins];
+        items[0]["type"] = json!("message");
+        for call in 0..n % 5 {
+            let call = format!("call_{n}_{call}");
+            items.push(json!({ "type": "reasoning", "summary": [{ "text": s["chat.look"] }] }));
+            items.push(json!({ "type": "function_call", "call_id": call, "namespace": "memory", "name": "recall", "arguments": "{}" }));
+            items.push(json!({ "type": "function_call_output", "call_id": call, "status": "completed", "output": s["files.plan"] }));
+        }
+        items.push(json!({ "type": "message", "role": "assistant", "content": says("assistant", &s["chat.answer"]) }));
+        for (place, item) in items.iter_mut().enumerate() {
+            item["id"] = json!(format!("made_{n}_{place}"));
+        }
+        let items: Vec<_> = items.into_iter().map(Item::stored).collect();
+        store.add_items(home, &items).unwrap();
+    }
+    let path = format!("/v1/conversations/{home}");
+    // From the beginning, there is no way around reading all of it.
+    let mut expected = all_pages(&server, &path, "asc", 100).await;
+    expected.reverse();
+    assert_eq!(expected.len(), 1 + 60 * 2 + 2 * (12 * (1 + 2 + 3 + 4)));
+    let thoughts = expected.iter().filter(|item| item["type"] == "reasoning");
+    // What it writes while nobody is there is only for itself.
+    assert_eq!(thoughts.count(), 12 * (1 + 2 + 3 + 4) + 20);
+    for limit in [1, 3, 20, 100] {
+        let found = all_pages(&server, &path, "desc", limit).await;
+        assert_eq!(found, expected, "{limit} at a time");
+    }
+}
+
+/// Says something to it, whatever comes of that. Returns the answer, and all that its conversation has then.
+async fn tries(server: &Server, text: &str) -> (StatusCode, Value, Value) {
+    let home = server.get("/v1/models/personal").await.1["conversation"].clone();
+    let request = json!({ "model": "personal", "conversation": home, "input": text });
+    let (status, body) = server.post("/v1/responses", request).await;
+    let path = format!("/v1/conversations/{}/items", home.as_str().unwrap());
+    (status, body, server.get(&path).await.1["data"].clone())
+}
+
+#[tokio::test]
+async fn what_nobody_can_answer_isnt_taken() {
+    // Without a model, the user's words would wait for nobody. Nothing of them stays behind.
+    let server = Server::start();
+    let (status, refused, kept) = tries(&server, &scenario()["chat.again"]).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    let error = &refused["error"];
+    assert_eq!(
+        (&error["code"], &error["param"]),
+        (&json!("model_missing"), &json!("model"))
+    );
+    assert_eq!(
+        error["message"],
+        "It has no model to think with yet. Give it one first."
+    );
+    assert_eq!(kept, json!([]));
+    // What's for Starfen itself needs nobody to think.
+    let (status, done, _) = tries(&server, "/clear").await;
+    assert_eq!(
+        (status, &done["status"]),
+        (StatusCode::OK, &json!("completed")),
+        "{done}"
+    );
+
+    // The same once the only place it had is signed out.
+    let (_openai, server) = ready().await;
+    let before = tries(&server, "/clear").await.2;
+    server.delete("/v1/providers/chatgpt").await;
+    let (status, refused, kept) = tries(&server, &scenario()["chat.again"]).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert_eq!(refused["error"]["code"], "model_signed_out");
+    assert_eq!(kept, before);
 }

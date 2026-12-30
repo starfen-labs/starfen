@@ -21,11 +21,12 @@ async fn with_computer() -> (OpenAi, Server, Screen, String) {
     (openai, server, screen, path)
 }
 
-/// Make the first computer of a server, and wait until it's on.
+/// Make the Personal Agent's own computer, and wait until it's on.
 pub async fn turn_on(server: &Server) -> (Screen, String) {
     fs::create_dir(server.dir.path().join("computers")).unwrap();
     let screen = Screen::at(&server.dir.path().join("computers/screen.sock"));
-    let (status, computer) = server.post("/v1/computers", json!({})).await;
+    let own = json!({ "agent": "personal" });
+    let (status, computer) = server.post("/v1/computers", own).await;
     assert_eq!(status, StatusCode::OK, "{computer}");
     let path = format!("/v1/computers/{}", id(&computer));
     until(server, &path, "running").await;
@@ -47,6 +48,11 @@ async fn give(server: &Server, path: &str, by: &str) {
     let path = format!("{path}/control");
     let (_, computer) = server.post(&path, json!({ "by": by })).await;
     assert_eq!(computer["controlled_by"], by, "{computer}");
+}
+
+/// The computer that the Personal Agent has, as it says so itself.
+async fn own(server: &Server) -> Value {
+    server.get("/v1/models/personal").await.1["computer"].clone()
 }
 
 /// What the model got back from the last tool that it used.
@@ -90,19 +96,24 @@ async fn the_first_computer_is_prepared_and_the_next_one_is_a_copy() {
     let count = |word: &str| told.lines().filter(|line| line.starts_with(word)).count();
     assert_eq!((count("create"), count("clone")), (1, 2), "{told}");
 
-    // The agent uses the first one, unless the user wants something else.
-    let own = || async { server.get("/v1/models/personal").await.1["computer"].clone() };
-    assert_eq!(own().await, id);
+    // The agent has the one that was made for it. It hears of no other, and can't name one.
+    assert_eq!(own(&server).await, id);
     say(&server, &scenario()["chat.computers"]).await;
-    let asked = openai.asked().pop().unwrap().to_string();
-    assert!(
-        asked.contains("- Computer, which is your own\\n- Computer 2"),
-        "{asked}"
-    );
+    let asked = openai.asked().pop().unwrap();
+    assert!(!asked.to_string().contains("Computer 2"), "{asked}");
+    let mut groups = asked["tools"].as_array().unwrap().iter();
+    let group = groups.find(|group| group["name"] == "starfen_computer");
+    let tools = group.unwrap()["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 7, "{tools:?}");
+    for tool in tools {
+        let takes = &tool["parameters"]["properties"];
+        assert_eq!(takes["computer"], Value::Null, "{tool}");
+    }
+    // The user can give it another one.
     let other = second.rsplit('/').next().unwrap();
     let choice = json!({ "settings": { "computer": other } });
     server.post("/v1/models/personal", choice).await;
-    assert_eq!(own().await, other);
+    assert_eq!(own(&server).await, other);
 
     // Once it's off, the agent turns it on when it needs it.
     server.post(&format!("{second}/stop"), json!({})).await;
@@ -116,7 +127,8 @@ async fn the_first_computer_is_prepared_and_the_next_one_is_a_copy() {
     until(&server, &path, "stopped").await;
     assert_eq!(server.delete(&second).await.0, StatusCode::OK);
     assert_eq!(server.get(&second).await.0, StatusCode::NOT_FOUND);
-    assert_eq!(own().await, id);
+    // Its own one is gone, and it doesn't take the one that's left.
+    assert_eq!(own(&server).await, Value::Null);
     let (_, all) = server.get("/v1/computers").await;
     assert_eq!(all["data"].as_array().unwrap().len(), 1);
 
@@ -126,6 +138,85 @@ async fn the_first_computer_is_prepared_and_the_next_one_is_a_copy() {
     assert_eq!(
         (status, &error["error"]["param"]),
         (StatusCode::BAD_REQUEST, &json!("image"))
+    );
+}
+
+#[tokio::test]
+async fn the_agent_uses_only_the_computer_that_is_its_own() {
+    let (openai, server) = ready().await;
+    fs::create_dir(server.dir.path().join("computers")).unwrap();
+    let _screen = Screen::at(&server.dir.path().join("computers/screen.sock"));
+
+    // One that's made for nobody is nobody's, so the agent has none.
+    let (_, nobodys) = server.post("/v1/computers", json!({})).await;
+    let nobodys = id(&nobodys).to_owned();
+    until(&server, &format!("/v1/computers/{nobodys}"), "running").await;
+    assert_eq!(own(&server).await, Value::Null);
+    openai.answers([vec![calls("computer", "run", json!({ "command": "date" }))]]);
+    say(&server, &scenario()["chat.time_there"]).await;
+    assert_eq!(last_result(&openai), "You have none yet. Start it first.");
+
+    // What it sets up by itself is its own from then on.
+    openai.answers([vec![calls("computer", "start", json!({}))]]);
+    say(&server, &scenario()["chat.time_there"]).await;
+    let made = own(&server).await.as_str().unwrap().to_owned();
+    assert_ne!(made, nobodys);
+    let made_at = format!("/v1/computers/{made}");
+    assert_eq!(
+        until(&server, &made_at, "running").await["name"],
+        "Computer 2"
+    );
+
+    // It has one at most, and nobody else has one.
+    for (whose, says) in [
+        ("personal", "It has a computer of its own already."),
+        (
+            "someone",
+            "'someone' can't have a computer. Only `personal` can.",
+        ),
+    ] {
+        let (status, error) = server
+            .post("/v1/computers", json!({ "agent": whose }))
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+        assert_eq!(
+            (&error["error"]["param"], &error["error"]["message"]),
+            (&json!("agent"), &json!(says))
+        );
+    }
+    let (_, all) = server.get("/v1/computers").await;
+    assert_eq!(all["data"].as_array().unwrap().len(), 2);
+
+    // A home from before computers were anyone's doesn't say whose they are. There, the oldest one
+    // was the agent's own, and it still is.
+    let path = server.dir.path().join("agents/personal/settings.json");
+    let mut settings: Value = serde_json::from_str(&read(&path)).unwrap();
+    assert_eq!(settings["computer"], *made);
+    settings.as_object_mut().unwrap().remove("computer");
+    fs::write(&path, settings.to_string()).unwrap();
+    let server = server.restart().await;
+    assert_eq!(own(&server).await, *nobodys);
+
+    // One that says that it has none keeps none.
+    let none = json!({ "settings": { "computer": null } });
+    server.post("/v1/models/personal", none).await;
+    let settings: Value = serde_json::from_str(&read(&path)).unwrap();
+    assert!(settings.as_object().unwrap().contains_key("computer"));
+    let server = server.restart().await;
+    assert_eq!(own(&server).await, Value::Null);
+
+    // Whoever switches its computer off takes the tools for one away. So it never makes one.
+    let offered = || openai.asked().pop().unwrap()["tools"].to_string();
+    let guide = "A Linux computer of your own";
+    say(&server, &scenario()["chat.time_there"]).await;
+    assert!(offered().contains("starfen_computer") && offered().contains(guide));
+    let off = json!({ "settings": { "scopes": { "computer": { "on": false } } } });
+    server.post("/v1/models/personal", off).await;
+    say(&server, &scenario()["chat.time_there"]).await;
+    let now = offered();
+    assert!(
+        !now.contains("starfen_computer") && !now.contains(guide),
+        "{now}"
     );
 }
 
@@ -751,6 +842,96 @@ async fn a_computer_gets_what_an_older_starfen_did_not_put_in() {
         .filter(|line| line.starts_with("setup"))
         .collect();
     assert_eq!(setups, ["setup desktop template", "setup desktop again"]);
+}
+
+#[tokio::test]
+async fn what_no_computer_would_begin_with_does_not_stay() {
+    let (_openai, server, _screen, path) = with_computer().await;
+    let lima = server.dir.path().join("computers/lima");
+    let names = || {
+        let found = fs::read_dir(&lima).unwrap().map(|entry| entry.unwrap());
+        let found = found.filter(|entry| entry.path().is_dir());
+        let mut names: Vec<_> = found
+            .map(|entry| entry.file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    };
+    let usual = names();
+    assert_eq!(usual.len(), 2, "{usual:?}");
+    // An older Starfen got it ready in another way, and one ended in the middle of it.
+    for old in ["base-desktop-00000000", "draft"] {
+        fs::create_dir(lima.join(old)).unwrap();
+        fs::write(lima.join(old).join("state"), "Stopped\n").unwrap();
+    }
+    let server = server.restart().await;
+    for _ in 0..200 {
+        if names() == usual {
+            break;
+        }
+        sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(names(), usual);
+    assert_eq!(server.get(&path).await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn what_is_ready_for_new_computers_goes_if_none_comes() {
+    let (_openai, server, _screen, first) = with_computer().await;
+    let computers = server.dir.path().join("computers");
+    let lima = computers.join("lima");
+    let count = |word: &str| {
+        let told = read(&lima.join("told"));
+        told.lines().filter(|line| line.starts_with(word)).count()
+    };
+    // Starfen tidies up when it starts. By then, the newest computer is this many days old.
+    let after = async |server: Server, days: i64, left: usize| {
+        let list = computers.join("computers.json");
+        let mut all: Value = serde_json::from_str(&read(&list)).unwrap();
+        for one in all.as_array_mut().unwrap() {
+            one["created_at"] = json!(starfen::objects::now() - days * 24 * 60 * 60);
+        }
+        fs::write(&list, all.to_string()).unwrap();
+        // What an older Starfen got ready goes each time, so that says when it's done.
+        fs::create_dir(lima.join("base-desktop-00000000")).unwrap();
+        let server = server.restart().await;
+        for _ in 0..200 {
+            let names = fs::read_dir(&lima).unwrap();
+            let names = names.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+            let ready: Vec<_> = names.filter(|name| name.starts_with("base-")).collect();
+            if ready.len() == left && !ready.iter().any(|name| name.ends_with("-00000000")) {
+                return server;
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+        panic!("it never happened: {}", read(&lima.join("told")));
+    };
+    let make = async |server: &Server| {
+        let (_, computer) = server.post("/v1/computers", json!({})).await;
+        let path = format!("/v1/computers/{}", id(&computer));
+        until(server, &path, "running").await;
+        path
+    };
+
+    let server = after(server, 13, 1).await;
+    let second = make(&server).await;
+    assert_eq!((count("create"), count("clone")), (1, 2));
+    assert_eq!(server.delete(&second).await.0, StatusCode::OK);
+
+    // The one that began with it has all of it, and the next one gets it ready again.
+    let server = after(server, 15, 0).await;
+    server.post(&format!("{first}/stop"), json!({})).await;
+    until(&server, &first, "stopped").await;
+    server.post(&format!("{first}/start"), json!({})).await;
+    until(&server, &first, "running").await;
+    let third = make(&server).await;
+    assert_eq!((count("create"), count("clone")), (2, 3));
+
+    // Without any computer, nobody needs it.
+    for path in [first, third] {
+        assert_eq!(server.delete(&path).await.0, StatusCode::OK);
+    }
+    after(server, 0, 0).await;
 }
 
 #[tokio::test]

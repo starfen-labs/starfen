@@ -79,10 +79,11 @@ fn status(mood: &str) -> Value {
         "no-https" | "certs" => me["CapMap"] = json!({ "funnel": null }),
         _ => me["CapMap"] = json!({ "https": null, "funnel": null }),
     }
-    let state = if mood == "signed-out" {
-        "NeedsLogin"
-    } else {
-        "Running"
+    let state = match mood {
+        "signed-out" => "NeedsLogin",
+        // The app runs, and its owner switched it off.
+        "switched-off" => "Stopped",
+        _ => "Running",
     };
     let mut status = json!({ "BackendState": state, "Self": me });
     if mood == "certs" {

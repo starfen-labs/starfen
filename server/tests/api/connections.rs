@@ -15,6 +15,7 @@ use tokio::{net::TcpListener, time::sleep};
 use super::{
     openai::{calls, says},
     personal::{agree, ready, say},
+    questions::asking,
     server::Server,
 };
 
@@ -126,6 +127,7 @@ async fn service(headers: HeaderMap, Json(asked): Json<Value>) -> Response {
         "tools/list" => {
             json!({ "tools": [{ "name": "today", "inputSchema": { "type": "object" } }] })
         }
+        "tools/call" => json!({ "content": [{ "type": "text", "text": "Sunday" }] }),
         _ => json!({}),
     };
     result["resultType"] = json!("complete");
@@ -164,4 +166,34 @@ async fn an_address_wants_its_key() {
         let (status, _) = server.post("/v1/connections", wrong).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
     }
+}
+
+#[tokio::test]
+async fn a_question_comes_back_before_its_service_does() {
+    let (openai, server) = ready().await;
+    let router = || Router::new().route("/mcp", post(service));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let there = tokio::spawn(async move { axum::serve(listener, router()).await });
+    let calendar = json!({ "type": "http", "url": format!("http://{address}/mcp"), "headers": { "X-Key": "right" } });
+    let calendar = json!({ "mcpServers": { "calendar": calendar } });
+    server.post("/v1/connections", calendar).await;
+    until(&server, "connected").await;
+    openai.answers([vec![calls("mcp_calendar", "today", json!({}))]]);
+    say(&server, &scenario()["chat.question"]).await;
+
+    there.abort();
+    let _ = there.await;
+    let server = server.restart().await;
+    let again = asking(&server).await;
+    until(&server, "failed").await;
+
+    // Once the user says yes, it tries to reach the service again.
+    let listener = TcpListener::bind(address).await.unwrap();
+    tokio::spawn(async move { axum::serve(listener, router()).await });
+    openai.answers([vec![says(&scenario()["chat.found"])]]);
+    agree(&server, &again, false).await;
+    let asked = openai.asked().pop().unwrap()["input"].take();
+    let result = asked.as_array().unwrap().last().unwrap();
+    assert_eq!(result["output"], "Sunday", "{asked:#}");
 }

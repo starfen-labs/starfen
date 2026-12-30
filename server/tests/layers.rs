@@ -153,7 +153,6 @@ fn the_files_of_a_way_to_remember_are_only_known_there() {
     files.retain(|file| !file.starts_with(&ways));
     for file in files {
         let code = fs::read_to_string(&file).unwrap();
-        // Those of the way that keeps notes of each day.
         for name in ["memory/", "MEMORY.md"] {
             let is_comment = |line: &&str| line.trim_start().starts_with("//");
             let mut lines = code.lines().filter(|line| !is_comment(line));
@@ -162,6 +161,16 @@ fn the_files_of_a_way_to_remember_are_only_known_there() {
                 "{} knows {name}",
                 file.display()
             );
+        }
+    }
+
+    // None of them knows the folder of another one.
+    let ways = rust_files(&ways);
+    for file in &ways {
+        let code = fs::read_to_string(file).unwrap();
+        for other in ways.iter().filter(|other| *other != file) {
+            let folder = format!("memory/{}", other.file_stem().unwrap().to_str().unwrap());
+            assert!(!code.contains(&folder), "{} knows {folder}", file.display());
         }
     }
 }

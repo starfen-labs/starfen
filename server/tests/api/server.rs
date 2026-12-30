@@ -1,54 +1,127 @@
-//! A whole server in a temporary folder, with stand-ins for Claude Code, Lima and Tailscale.
+//! A whole server in a temporary folder, with stand-ins for the agents, Lima, Tailscale and the
+//! local network.
 
 use std::{
     fs,
+    net::SocketAddr,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::Duration,
 };
 
 use axum::{
     Router,
     body::Body,
+    extract::ConnectInfo,
     http::{HeaderMap, HeaderValue, Method, Request, StatusCode},
     response::Response,
 };
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use starfen::{
-    api,
+    api::{self, Ends},
     computers::{Computers, Sources},
     keys::{Keys, Scopes},
+    network::{self, Network},
     personal::{
         Personal,
         providers::{self, OpenAi},
     },
     store::Store,
     tailscale::Tailscale,
-    working::{Working, agent::Agent, agents::ClaudeCode},
+    working::{
+        Trash, Working,
+        agent::Agent,
+        agents::{
+            ClaudeCode, Codex, OpenCode,
+            programs::{Lists, Program, Programs, Running},
+        },
+    },
 };
 use tempfile::TempDir;
 use tokio::time::sleep;
 use tower::ServiceExt;
+
+/// Where this computer is on the local network at home, and a tablet there.
+pub const NEAR: &str = "http://192.168.1.23:7827";
+pub const TABLET: &str = "192.168.1.40:52114";
+
+/// What goes to the Trash is here, in the folder that holds everything Starfen keeps.
+pub const TRASH: &str = "Trash";
 
 /// Where the server says it is, on its own computer.
 pub const HERE: &str = "http://127.0.0.1:7827";
 
 pub const CLAUDE: &str = env!("CARGO_BIN_EXE_stand-in-claude");
 
+const CODEX: &str = env!("CARGO_BIN_EXE_stand-in-codex");
+
+const OPENCODE: &str = env!("CARGO_BIN_EXE_stand-in-opencode");
+
 const LIMA: &str = env!("CARGO_BIN_EXE_stand-in-lima");
 
 const TAILSCALE: &str = env!("CARGO_BIN_EXE_stand-in-tailscale");
 
+/// The programs that run on the server's computer, as far as a test says that some do.
+#[derive(Clone, Default)]
+pub struct Table {
+    all: Arc<Mutex<Vec<Program>>>,
+    named: Arc<Mutex<Vec<(&'static str, Running)>>>,
+    /// How often someone wanted to see all of them. That takes a while.
+    looks: Arc<AtomicUsize>,
+}
+
+impl Table {
+    /// One after the other, each started by the one after it. Those from before are gone.
+    pub fn is(&self, programs: &[(u32, &str, bool)]) {
+        let parents = programs.iter().skip(1).map(|(id, ..)| *id).chain([0]);
+        let all = programs.iter().zip(parents);
+        let all = all.map(|((id, file, has_terminal), parent)| Program {
+            id: *id,
+            parent,
+            file: file.into(),
+            has_terminal: *has_terminal,
+        });
+        *self.all.lock().unwrap() = all.collect();
+    }
+
+    /// One more of this name runs.
+    pub fn has(&self, name: &'static str, program: Running) {
+        self.named.lock().unwrap().push((name, program));
+    }
+
+    pub fn looks(&self) -> usize {
+        self.looks.load(Ordering::Relaxed)
+    }
+}
+
+impl Lists for Table {
+    fn all(&self) -> Vec<Program> {
+        self.looks.fetch_add(1, Ordering::Relaxed);
+        self.all.lock().unwrap().clone()
+    }
+
+    fn named(&self, name: &str, _variable: &str) -> Vec<Running> {
+        let named = self.named.lock().unwrap();
+        let named = named.iter().filter(|(one, _)| *one == name);
+        named.map(|(_, program)| program.clone()).collect()
+    }
+}
+
 pub struct Server {
     pub dir: Arc<TempDir>,
     pub working: Arc<Working>,
+    pub programs: Table,
     /// A key for a script, which is what a test is.
     pub key: String,
     bearer: String,
     personal: Arc<Personal>,
     router: Router,
     owner: Router,
+    plain: Router,
     openai: Option<String>,
 }
 
@@ -91,9 +164,33 @@ impl Server {
         };
         let personal = Personal::open(dir.path(), store.clone(), computers.clone(), sources);
         let personal = personal.unwrap();
-        let claude = ClaudeCode::new(claude, dir.path().join("claude"));
-        let agents: Vec<Arc<dyn Agent>> = vec![personal.clone(), Arc::new(claude)];
-        let working = Working::load(agents, store.clone(), dir.path()).unwrap();
+        let table = Table::default();
+        let programs = Arc::new(Programs::new(table.clone()));
+        let claude = ClaudeCode::new(claude, dir.path().join("claude"), programs.clone());
+        // Where a test can put the stand-ins. Without them, there are no others.
+        let place = |name: &str| dir.path().canonicalize().unwrap().join(name);
+        let codex = Codex::new(
+            place("codex"),
+            place("codex-home"),
+            dir.path(),
+            programs.clone(),
+        );
+        let opencode = OpenCode::new(
+            place("opencode"),
+            place("opencode-data"),
+            place("opencode-settings"),
+            place("opencode-state"),
+            programs,
+        );
+        let agents: Vec<Arc<dyn Agent>> = vec![
+            personal.clone(),
+            Arc::new(claude),
+            Arc::new(codex),
+            Arc::new(opencode),
+        ];
+        // Never the user's own.
+        let trash = Trash::at(dir.path().join(TRASH));
+        let working = Working::load(agents, store.clone(), dir.path(), trash).unwrap();
         let working = Arc::new(working);
         personal.lead(&working);
         let keys = Keys::open(store.clone(), HERE).unwrap();
@@ -101,6 +198,10 @@ impl Server {
         // Where a test can put the stand-in. Without one, there is no Tailscale to ask.
         let tailscale = dir.path().join("tailscale");
         let tailscale = Tailscale::open(dir.path(), HERE, Some(tailscale.into())).unwrap();
+        // The file in which a test says where the computer is. Without one, it's on no network.
+        let near = network::probe(7827, Some(dir.path().join("where").into()));
+        let near = Network::open(dir.path(), near).unwrap();
+        listen(&near);
         let api = api::routers(
             store,
             working.clone(),
@@ -108,14 +209,17 @@ impl Server {
             computers,
             keys.clone(),
             tailscale,
+            near,
         );
         Self {
             router: api.network,
             owner: api.owner,
+            plain: api.plain,
             bearer: format!("Bearer {key}"),
             key,
             dir,
             working,
+            programs: table,
             personal,
             openai: None,
         }
@@ -139,7 +243,7 @@ impl Server {
         }
     }
 
-    async fn answer(
+    pub async fn answer(
         &self,
         method: Method,
         path: &str,
@@ -163,6 +267,51 @@ impl Server {
         let response = self.router.clone().oneshot(request).await.unwrap();
         assert!(response.headers().contains_key("x-request-id"));
         response
+    }
+
+    /// The computer is on this network now, such as `home`. Without a name, on none.
+    pub fn moves(&self, network: Option<&str>) {
+        let place = network.map(|network| format!("{} {network}", &NEAR["http://".len()..]));
+        fs::write(self.dir.path().join("where"), place.unwrap_or_default()).unwrap();
+    }
+
+    /// Ask from the local network, as a device at `from` does, with exactly these headers.
+    pub async fn near(
+        &self,
+        from: &str,
+        method: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: Option<Value>,
+    ) -> (StatusCode, HeaderMap, Value) {
+        let mut request = Request::builder().method(method).uri(path);
+        let host = &NEAR["http://".len()..];
+        if !headers.iter().any(|(name, _)| *name == "host") {
+            request = request.header("host", host);
+        }
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let body = match body {
+            Some(body) => {
+                request = request.header("content-type", "application/json");
+                Body::from(body.to_string())
+            }
+            None => Body::empty(),
+        };
+        let mut request = request.body(body).unwrap();
+        let ends = Ends {
+            here: host.parse().unwrap(),
+            there: from.parse::<SocketAddr>().unwrap(),
+        };
+        request.extensions_mut().insert(ConnectInfo(ends));
+        let response = self.plain.clone().oneshot(request).await.unwrap();
+        let (status, headers) = (response.status(), response.headers().clone());
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+        let message = body["error"]["message"].as_str().unwrap_or_default();
+        assert!(!message.contains("  "), "{message:?}");
+        (status, headers, body)
     }
 
     /// Ask for a file or a folder, the way a browser or another program does.
@@ -261,19 +410,31 @@ impl Server {
         data: &[u8],
         purpose: Option<&str>,
     ) -> (StatusCode, Value) {
+        let purpose = purpose.map(|purpose| ("purpose", None, purpose.as_bytes()));
+        let fields = purpose.into_iter().chain([("file", Some(name), data)]);
+        self.form("/v1/files", &fields.collect::<Vec<_>>()).await
+    }
+
+    /// Send a form. Each field has its name, the name of the file if it's one, and what's in it.
+    pub async fn form(
+        &self,
+        path: &str,
+        fields: &[(&str, Option<&str>, &[u8])],
+    ) -> (StatusCode, Value) {
         const BORDER: &str = "starfen-form";
         let mut body = Vec::new();
-        if let Some(purpose) = purpose {
-            let field = "content-disposition: form-data; name=\"purpose\"";
-            body.extend(format!("--{BORDER}\r\n{field}\r\n\r\n{purpose}\r\n").as_bytes());
+        for (name, file, data) in fields {
+            let file = file.map(|file| format!("; filename=\"{file}\""));
+            let file = file.unwrap_or_default();
+            let field = format!("content-disposition: form-data; name=\"{name}\"{file}");
+            body.extend(format!("--{BORDER}\r\n{field}\r\n\r\n").as_bytes());
+            body.extend(*data);
+            body.extend(b"\r\n");
         }
-        let field = format!("content-disposition: form-data; name=\"file\"; filename=\"{name}\"");
-        body.extend(format!("--{BORDER}\r\n{field}\r\n\r\n").as_bytes());
-        body.extend(data);
-        body.extend(format!("\r\n--{BORDER}--\r\n").as_bytes());
+        body.extend(format!("--{BORDER}--\r\n").as_bytes());
         let request = Request::builder()
             .method(Method::POST)
-            .uri("/v1/files")
+            .uri(path)
             .header(
                 "content-type",
                 format!("multipart/form-data; boundary={BORDER}"),
@@ -345,6 +506,22 @@ impl Server {
         )
     }
 
+    /// Let the Personal Agent read these, and read along with what it finds out.
+    pub async fn read_about_me(&self, sources: &[&str]) -> Events {
+        let body = Body::from(json!({ "sources": sources }).to_string());
+        let answer = self.answer(Method::POST, "/v1/introduction", Some(&self.key), body);
+        Events::new(answer.await)
+    }
+
+    /// Tell the Personal Agent what's right about the user, each with what it's about.
+    pub async fn introduce(&self, lines: &[(&str, &str)]) -> (StatusCode, Value) {
+        let lines = lines.iter();
+        let lines = lines.map(|(about, text)| json!({ "about": about, "text": text }));
+        let body = Body::from(json!({ "lines": lines.collect::<Vec<_>>() }).to_string());
+        self.send(Method::PUT, "/v1/introduction", Some(&self.key), body)
+            .await
+    }
+
     /// The folder that a conversation got, because it didn't ask for one.
     pub fn folder(&self, conversation: &Value) -> PathBuf {
         self.dir.path().join("workspaces").join(id(conversation))
@@ -371,6 +548,22 @@ impl Server {
 }
 
 /// A text with made-up names from the scenario in it, such as `{models.strong}`.
+/// Stands in for the listener of the local network: it listens wherever it's told to.
+fn listen(network: &Arc<Network>) {
+    let (mut door, network) = (network.door(), network.clone());
+    tokio::spawn(async move {
+        loop {
+            let wanted = *door.borrow_and_update();
+            if let Some(at) = wanted {
+                network.listening(at, Ok(()));
+            }
+            if door.changed().await.is_err() {
+                return;
+            }
+        }
+    });
+}
+
 pub fn filled(template: &str) -> &'static str {
     scenarios::scenario().fill(template).leak()
 }
@@ -385,6 +578,23 @@ pub fn tailscale_in(dir: &Path) -> PathBuf {
     let command = dir.join("tailscale");
     std::os::unix::fs::symlink(TAILSCALE, &command).unwrap();
     command
+}
+
+/// Puts the stand-in for `codex` into a folder. Returns its home there.
+pub fn codex_in(dir: &Path) -> PathBuf {
+    agent_in(dir, CODEX, ["codex", "codex-home"])
+}
+
+/// Puts the stand-in for `opencode` into a folder. Returns where it keeps its sessions there.
+pub fn opencode_in(dir: &Path) -> PathBuf {
+    agent_in(dir, OPENCODE, ["opencode", "opencode-data"])
+}
+
+fn agent_in(dir: &Path, program: &str, [name, data]: [&str; 2]) -> PathBuf {
+    let dir = dir.canonicalize().unwrap();
+    std::os::unix::fs::symlink(program, dir.join(name)).unwrap();
+    fs::create_dir(dir.join(data)).unwrap();
+    dir.join(data)
 }
 
 /// The ID of an object.

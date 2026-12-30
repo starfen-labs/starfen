@@ -83,6 +83,42 @@ async fn files_keep_their_names_and_nothing_is_overwritten() {
     );
 }
 
+/// A client that shows all of them doesn't have to come back for each hundred.
+#[tokio::test]
+async fn the_same_file_once_more_is_still_a_file_of_its_own() {
+    let server = Server::start();
+    let s = scenario();
+    let (sheet, long) = (&s["files.sheet"], s["chat.answer"].repeat(1_000));
+    let mut all = Vec::new();
+    for data in [long.clone(), long.clone(), long.to_uppercase()] {
+        let (_, file) = server
+            .upload(sheet, data.as_bytes(), Some("user_data"))
+            .await;
+        assert_eq!(file["bytes"], data.len());
+        assert_eq!(fs::read_to_string(path(&file)).unwrap(), data);
+        all.push(path(&file));
+    }
+    // An agent changes one of them.
+    fs::write(&all[1], "changed").unwrap();
+    assert_eq!(fs::read_to_string(&all[0]).unwrap(), long);
+    let coming = server.dir.path().join("files/.incoming");
+    assert_eq!(fs::read_dir(coming).unwrap().count(), 0);
+}
+
+#[tokio::test]
+async fn a_page_has_up_to_a_thousand_files() {
+    let server = Server::start();
+    let name = &scenario()["files.sheet"];
+    for _ in 0..3 {
+        server.upload(name, b"1", Some("user_data")).await;
+    }
+    let (status, list) = server.get("/v1/files?limit=1000").await;
+    assert_eq!(status, 200, "{list}");
+    assert_eq!(list["data"].as_array().unwrap().len(), 3);
+    let (status, _) = server.get("/v1/files?limit=1001").await;
+    assert_eq!(status, 400);
+}
+
 #[tokio::test]
 async fn agents_hear_which_file_it_is_and_where() {
     let server = Server::start();

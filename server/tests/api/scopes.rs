@@ -13,7 +13,7 @@ use crate::{
 };
 
 /// The owner makes a key for a script that may do this much. Returns the key and its ID.
-async fn key_for(server: &Server, scopes: &str) -> (String, String) {
+pub async fn key_for(server: &Server, scopes: &str) -> (String, String) {
     let wanted = json!({ "name": scopes, "scopes": [scopes] });
     let (status, key) = server.owner("POST", "/v1/keys", &[], Some(wanted)).await;
     assert_eq!(status, StatusCode::OK, "{key}");
@@ -23,7 +23,7 @@ async fn key_for(server: &Server, scopes: &str) -> (String, String) {
 }
 
 /// Ask with this key.
-async fn with(
+pub async fn with(
     server: &Server,
     key: &str,
     method: &str,
@@ -621,6 +621,32 @@ async fn showing_a_computer_a_folder_takes_the_files_too() {
     let name = json!({ "name": "Desk" });
     let (status, _, body) = with(&server, &key, "POST", "/v1/computers/none", Some(name)).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+}
+
+#[tokio::test]
+async fn making_the_agent_its_computer_takes_its_settings_too() {
+    let server = Server::start();
+    // Which computer is the agent's own is one of its settings.
+    let own = json!({ "agent": "personal" });
+    for (scopes, missing) in [
+        ("computers:manage", "settings:manage"),
+        ("computers:manage settings:write", "settings:manage"),
+        // One that can't make a computer doesn't get as far as that.
+        ("settings:manage computers:write", "computers:manage"),
+    ] {
+        let (key, _) = key_for(&server, scopes).await;
+        let wanted = Some(own.clone());
+        let answer = with(&server, &key, "POST", "/v1/computers", wanted).await;
+        assert_eq!(takes(&answer), missing, "{scopes}");
+    }
+    // With both, it gets as far as making one.
+    let (key, _) = key_for(&server, "computers:manage settings:manage").await;
+    let (status, _, body) = with(&server, &key, "POST", "/v1/computers", Some(own)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // One for nobody is about computers alone.
+    let (key, _) = key_for(&server, "computers:manage").await;
+    let (status, _, body) = with(&server, &key, "POST", "/v1/computers", Some(json!({}))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
 }
 
 #[tokio::test]

@@ -1,13 +1,21 @@
 //! The files on this computer: what clients can see of them, and what they can change.
 
-use std::{fs, os::unix::fs::symlink, path::Path};
+use std::{
+    fs::{self, File, Permissions},
+    os::unix::fs::{PermissionsExt, symlink},
+    path::Path,
+    time::{Duration, UNIX_EPOCH},
+};
 
 use axum::http::StatusCode;
 use scenarios::scenario;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-use crate::server::{Server, filled};
+use crate::{
+    scopes::key_for,
+    server::{Server, filled},
+};
 
 const BROWSER: (&str, &str) = ("accept", "text/html,application/xhtml+xml,*/*;q=0.8");
 
@@ -82,6 +90,30 @@ async fn files_can_be_listed_and_read() {
         (status, body.as_str()),
         (StatusCode::PARTIAL_CONTENT, "Garden")
     );
+}
+
+/// Such a file can come out of an old archive. The others in its folder have nothing to do with it.
+#[tokio::test]
+async fn a_file_can_be_older_than_the_dates_of_http() {
+    let server = Server::start();
+    let (folder, home) = home(&server).await;
+    let page = folder.path().join("garden/a site/index.html");
+    let address = format!("{home}/garden/a%20site/index.html");
+    let day = Duration::from_secs(24 * 60 * 60);
+    for (changed, told) in [
+        (UNIX_EPOCH - day, "Thu, 01 Jan 1970 00:00:00 GMT"),
+        (UNIX_EPOCH + day, "Fri, 02 Jan 1970 00:00:00 GMT"),
+    ] {
+        let file = File::options().write(true).open(&page).unwrap();
+        file.set_modified(changed).unwrap();
+        let headers = [server.auth(), DEPTH];
+        let folder = format!("{home}/garden/a%20site/");
+        let (status, _, list) = server.file("PROPFIND", &folder, &headers).await;
+        assert_eq!(status, StatusCode::MULTI_STATUS);
+        assert!(list.contains(told), "{told} in {list}");
+        let (status, _, body) = server.file("GET", &address, &[server.auth()]).await;
+        assert_eq!((status, body.as_str()), (StatusCode::OK, "<h1>Garden</h1>"));
+    }
 }
 
 /// Both take a key. Without it, a browser gets the page, and that says nothing about the file.
@@ -169,6 +201,37 @@ async fn files_change_only_where_agents_work() {
 }
 
 #[tokio::test]
+async fn work_without_a_folder_has_one_of_its_own() {
+    let server = Server::start();
+    let new = json!({ "metadata": { "agent": "claude-code" } });
+    let (one, other) = (
+        server.post("/v1/conversations", new.clone()).await.1,
+        server.post("/v1/conversations", new).await.1,
+    );
+    let place = server.dir.path().canonicalize().unwrap();
+    let folder = |of: &Value| place.join("workspaces").join(of["id"].as_str().unwrap());
+    let nobodys = place.join("workspaces/conv_nobody");
+    fs::create_dir(&nobodys).unwrap();
+    // The user moved one of them, and a link leads there now.
+    let moved = tempfile::tempdir().unwrap();
+    let moved = moved.path().canonicalize().unwrap();
+    fs::rename(folder(&other), moved.join("work")).unwrap();
+    symlink(moved.join("work"), folder(&other)).unwrap();
+    for (folder, status) in [
+        (folder(&one), 201),
+        (folder(&other), 201),
+        (moved.join("work"), 204),
+        (moved, 403),
+        (nobodys, 403),
+        (place.join("workspaces"), 403),
+    ] {
+        let file = scenario().fill("/{files.new}");
+        let path = format!("/host{}{file}", folder.display());
+        check(&server, &[("PUT", &path, NONE, status)]).await;
+    }
+}
+
+#[tokio::test]
 async fn the_user_shares_one_folder() {
     let server = Server::start();
     let (dir, _) = home(&server).await;
@@ -244,6 +307,41 @@ async fn the_user_shares_one_folder() {
         )],
     )
     .await;
+}
+
+/// The shared folder can go away while it's shared. The user has to hear that, to choose another.
+#[tokio::test]
+async fn a_shared_folder_that_is_not_there_says_why() {
+    let server = Server::start();
+    let dir = tempfile::tempdir().unwrap();
+    let (trip, away) = (dir.path().join("trip"), dir.path().join("away"));
+    let hears = async |expected: u16, words: &str| {
+        let headers = [server.auth(), DEPTH];
+        let (status, _, body) = server.file("PROPFIND", "/shared/", &headers).await;
+        assert_eq!(status, expected, "{body}");
+        assert!(body.contains(words), "{words} in {body}");
+    };
+    hears(404, "No folder is shared yet.").await;
+
+    fs::create_dir(&trip).unwrap();
+    set(&server, json!({ "shared": trip })).await;
+    hears(207, "<D:href>/shared/</D:href>").await;
+    fs::rename(&trip, &away).unwrap();
+    hears(404, "The shared folder isn't there.").await;
+    // To a key for one folder in it, that's as unknown as the rest.
+    let (key, _) = key_for(&server, "shared/photos:read").await;
+    let headers = [("authorization", &*format!("Bearer {key}")), DEPTH];
+    let (_, _, body) = server.file("PROPFIND", "/shared/", &headers).await;
+    assert!(body.contains("There is no such file here."), "{body}");
+    fs::rename(&away, &trip).unwrap();
+    hears(207, "<D:href>/shared/</D:href>").await;
+
+    // It's there, but this computer keeps it closed.
+    fs::set_permissions(&trip, Permissions::from_mode(0o000)).unwrap();
+    hears(403, "This computer doesn't let Starfen do that here.").await;
+    fs::set_permissions(&trip, Permissions::from_mode(0o755)).unwrap();
+    set(&server, json!({ "blocked": [trip] })).await;
+    hears(404, "The shared folder is blocked").await;
 }
 
 #[tokio::test]
@@ -361,6 +459,11 @@ async fn nobody_gets_to_what_is_blocked() {
         .file("PROPFIND", "/shared/more", &[server.auth(), DEPTH])
         .await;
     assert!(!list.contains("Keys"), "{list}");
+    let (_, _, list) = server
+        .file("PROPFIND", "/shared/", &[server.auth(), DEPTH])
+        .await;
+    assert!(list.contains("/shared/more/<"), "{list}");
+    assert!(!list.contains("way"), "a link to it: {list}");
     check(
         &server,
         &[
