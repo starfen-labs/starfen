@@ -1,9 +1,12 @@
 //! Reading a long list a page at a time.
 
 use anyhow::Result;
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{Connection, Row, params};
+
+use super::first;
 
 /// Which part of a list to read.
+#[derive(Clone)]
 pub struct Page {
     pub limit: u32,
     /// Start after the entry with this ID.
@@ -19,20 +22,28 @@ pub struct Listing<T> {
 impl Page {
     /// This part of a list that isn't in the database. `all` is sorted from old to new. `None` if
     /// `after` isn't in it.
-    pub fn of<T>(&self, mut all: Vec<T>, id: impl Fn(&T) -> &str) -> Option<Listing<T>> {
-        if self.newest_first {
-            all.reverse();
-        }
-        if let Some(after) = &self.after {
-            let place = all.iter().position(|entry| id(entry) == after)?;
-            all.drain(..=place);
-        }
+    pub fn of<T: Clone>(&self, all: &[T], id: impl Fn(&T) -> &str) -> Option<Listing<T>> {
+        let is_after = |entry: &T| self.after.as_deref() == Some(id(entry));
         let limit = self.limit as usize;
-        let has_more = all.len() > limit;
-        all.truncate(limit);
+        if self.newest_first {
+            let end = match self.after {
+                Some(_) => all.iter().rposition(is_after)?,
+                None => all.len(),
+            };
+            let start = end.saturating_sub(limit);
+            return Some(Listing {
+                data: all[start..end].iter().rev().cloned().collect(),
+                has_more: start > 0,
+            });
+        }
+        let start = match self.after {
+            Some(_) => all.iter().position(is_after)? + 1,
+            None => 0,
+        };
+        let end = all.len().min(start + limit);
         Some(Listing {
-            data: all,
-            has_more,
+            data: all[start..end].to_vec(),
+            has_more: end < all.len(),
         })
     }
 }
@@ -62,24 +73,24 @@ impl Table {
         let mut after = None::<i64>;
         if let Some(id) = &page.after {
             let find = format!("SELECT seq FROM {name} WHERE {filter} AND id = ?2");
-            after = db
-                .query_row(&find, [owner, id], |row| row.get(0))
-                .optional()?;
+            after = first(db, &find, [owner, id], |row| row.get(0))?;
             if after.is_none() {
                 return Ok(None);
             }
         }
-        let (past, direction) = if page.newest_first {
-            ("<", "DESC")
+        let (past, direction, start) = if page.newest_first {
+            ("<", "DESC", i64::MAX)
         } else {
-            (">", "ASC")
+            (">", "ASC", 0)
         };
+        // SQLite goes right to that place, however far back it is.
         let mut query = db.prepare_cached(&format!(
-            "SELECT {columns} FROM {name} WHERE {filter} AND (?2 IS NULL OR seq {past} ?2)
+            "SELECT {columns} FROM {name} WHERE {filter} AND seq {past} ?2
              ORDER BY seq {direction} LIMIT ?3"
         ))?;
         // Ask for one entry too many, to learn whether more follow.
-        let rows = query.query_map(params![owner, after, page.limit + 1], read)?;
+        let from = after.unwrap_or(start);
+        let rows = query.query_map(params![owner, from, page.limit + 1], read)?;
         let mut data = rows.collect::<rusqlite::Result<Vec<_>>>()?;
         let limit = page.limit as usize;
         let has_more = data.len() > limit;
