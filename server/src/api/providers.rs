@@ -33,8 +33,6 @@ pub struct Create {
     name: Option<String>,
     url: String,
     key: Option<String>,
-    /// For a server that signed its certificate itself.
-    insecure: Option<bool>,
 }
 
 /// Add an address that speaks OpenAI's Responses API, or the one of Anthropic. It has to answer with
@@ -44,10 +42,7 @@ pub async fn create(
     Body(new): Body<Create>,
 ) -> Result<Json<Value>> {
     let (name, key) = (new.name.unwrap_or_default(), new.key.unwrap_or_default());
-    let insecure = new.insecure == Some(true);
-    let id = personal
-        .add_provider(&name, &new.url, &key, insecure)
-        .await?;
+    let id = personal.add_provider(&name, &new.url, &key).await?;
     let mut all = personal.providers.list().into_iter();
     Ok(Json(all.find(|one| one["id"] == *id).unwrap_or_default()))
 }

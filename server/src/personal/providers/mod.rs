@@ -69,8 +69,6 @@ pub struct Providers {
     anthropic: String,
     folder: PathBuf,
     http: Client,
-    /// For servers that signed their certificate themselves.
-    lax: Client,
     state: Mutex<State>,
     /// Only for as long as Starfen runs. After that, everyone is worth a try.
     rests: Arc<Mutex<Rests>>,
@@ -97,9 +95,6 @@ pub struct Place {
     /// Empty for a ChatGPT account.
     #[serde(default)]
     pub url: String,
-    /// It signed its certificate itself.
-    #[serde(default)]
-    pub insecure: bool,
     #[serde(default, skip_serializing_if = "Kind::is_api")]
     pub kind: Kind,
 }
@@ -338,7 +333,6 @@ impl Providers {
                 id: CHATGPT.into(),
                 name: state.free("ChatGPT", CHATGPT),
                 url: String::new(),
-                insecure: false,
                 kind: Kind::ChatGpt,
             };
             state.places.insert(0, first);
@@ -348,7 +342,6 @@ impl Providers {
             anthropic: sources.anthropic,
             folder: folder.into(),
             http: client().build()?,
-            lax: client().danger_accept_invalid_certs(true).build()?,
             state: Mutex::new(state),
             rests: Arc::default(),
             renewing: AsyncMutex::default(),
@@ -390,7 +383,6 @@ impl Providers {
                 }
                 Kind::Api => {
                     shown["url"] = json!(place.url);
-                    shown["insecure"] = json!(place.insecure);
                     shown["has_key"] = json!(state.secrets.keys.contains_key(id));
                 }
             }
@@ -540,7 +532,7 @@ impl Providers {
     }
 
     /// Add an address, if there are models. `name` and `key` can be empty.
-    pub async fn add(&self, name: &str, url: &str, key: &str, insecure: bool) -> Result<Place> {
+    pub async fn add(&self, name: &str, url: &str, key: &str) -> Result<Place> {
         let invalid = |param, message: String| Err(Invalid::new(param, message).into());
         let name = named(name)?;
         let url = url
@@ -557,7 +549,7 @@ impl Providers {
         };
         let key = Some(key.trim().to_owned()).filter(|key| !key.is_empty());
         let door = |url: &str| Door {
-            client: if insecure { &self.lax } else { &self.http }.clone(),
+            client: self.http.clone(),
             url: url.into(),
             key: key.clone(),
             format: self.speaks(url),
@@ -593,7 +585,6 @@ impl Providers {
             id: new_id("prov"),
             name: state.free(&name, ""),
             url: place,
-            insecure,
             kind: Kind::Api,
         };
         state.places.push(place.clone());
@@ -812,7 +803,6 @@ impl Providers {
                     id: id.clone(),
                     name: state.free("ChatGPT", ""),
                     url: String::new(),
-                    insecure: false,
                     kind: Kind::ChatGpt,
                 };
                 state.places.push(place);
@@ -844,12 +834,7 @@ impl Providers {
         let place = state.place(id);
         let place = place.ok_or(Trouble::NoModel)?;
         Ok(Door {
-            client: if place.insecure {
-                &self.lax
-            } else {
-                &self.http
-            }
-            .clone(),
+            client: self.http.clone(),
             url: place.url.clone(),
             key: state.secrets.keys.get(id).cloned(),
             format: self.speaks(&place.url),

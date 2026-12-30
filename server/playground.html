@@ -581,8 +581,8 @@ svg.logo { width: 20px; height: 20px; fill: currentColor; stroke: none }
 .sheet form, .sheet fieldset { display: grid; gap: 18px; min-width: 0; margin: 0; padding: 0; border: 0 } .sheet form { padding: 22px }
 .sheet header { display: flex; align-items: center; gap: 14px } .sheet header .self { --at: 42px }
 .sheet h2 { flex: 1; font-size: 26px; font-weight: 700; line-height: 1.1; letter-spacing: -.035em } .sheet .toggle { border-radius: 50%; background: var(--fill) } .sheet .toggle:hover { background: var(--raised-more) }
-.sheet p, .field > div, .check { padding: 0 6px; font-size: 13.5px; color: var(--fg-3) } .sheet p { text-wrap: pretty }
-.field, .check, .sheet p, .sheet .problem { animation: appear .4s cubic-bezier(.2, .9, .3, 1) backwards }
+.sheet p, .field > div { padding: 0 6px; font-size: 13.5px; color: var(--fg-3) } .sheet p { text-wrap: pretty }
+.field, .sheet p, .sheet .problem { animation: appear .4s cubic-bezier(.2, .9, .3, 1) backwards }
 .tray { position: relative; display: grid; grid-template-columns: repeat(var(--across, 3), 1fr); padding: 4px; border-radius: 25px; background: var(--fill) }
 .tray::before { content: ""; position: absolute; left: 4px; top: 4px; width: calc((100% - 8px) / var(--across, 3)); height: calc((100% - 8px) / var(--down, 2)); border-radius: 21px; background: var(--raised-more); box-shadow: inset 0 1.5px 0 -.5px var(--rim), inset 0 0 0 1px var(--edge), 0 14px 24px -14px rgb(73 100 242 / .8); translate: calc(var(--x) * 100%) calc(var(--y) * 100%); transition: translate var(--bouncy), opacity .25s, scale var(--bouncy) } .tray[data-none]::before { opacity: 0; scale: .8 }
 .tray label { position: relative; display: grid; place-items: center; height: 50px; text-align: center; line-height: 1.2; border-radius: 21px; font-weight: 600; letter-spacing: -.015em; color: var(--fg-2); transition: color .25s, scale var(--bouncy) } .tray label:is(:hover, :has(:checked)) { color: var(--fg) } .tray label:active { scale: .95 }
@@ -593,7 +593,6 @@ svg.logo { width: 20px; height: 20px; fill: currentColor; stroke: none }
 /* On a phone, anything smaller than 16px makes the page jump closer. */
 .field :is(input, textarea) { width: 100%; padding: 14px 17px 15px; border-radius: 20px; font-size: 16px; line-height: 1.35; resize: none; background: var(--fill); box-shadow: inset 0 0 0 1px var(--line); transition: box-shadow .2s, opacity .2s } .field textarea { font: 14px/1.5 var(--mono) }
 .field :is(input, textarea):focus { outline: 0; box-shadow: inset 0 0 0 2px var(--text-glacier), 0 0 0 5px color-mix(in srgb, var(--glacier) 22%, transparent) } .field ::placeholder { color: var(--fg-3) }
-.check { display: flex; align-items: center; gap: 10px; color: var(--fg-2) } .check input { width: 18px; height: 18px; accent-color: #12B873 }
 .sheet fieldset:disabled > * { opacity: .6 } .sheet .problem { padding: 13px 17px 14px; font-size: 14px; line-height: 1.4 } .sheet .problem .icon { margin-top: 1px }
 /* Its button lights up once there's enough. Then the light goes around it until there's an answer. */
 .go { display: flex; align-items: center; justify-content: center; gap: 9px; height: 56px; border: 2.5px solid transparent; border-radius: 28px; font-size: 16.5px; font-weight: 650; letter-spacing: -.015em; color: #05060A; background: var(--green) border-box; transition: scale var(--bouncy), background-color .3s, color .3s }
@@ -3755,27 +3754,21 @@ const PLACES = [
 function addPlace() {
   let place;
   const line = (id, more) => el("input", { id, autocomplete: "off", spellcheck: "false", ...more });
-  const url = line("place-url", { inputmode: "url", autocapitalize: "off", placeholder: "https://example.com/v1", oninput: () => look() });
+  const url = line("place-url", { inputmode: "url", autocapitalize: "off", placeholder: "https://example.com/v1" });
   const key = line("place-key", { type: "password", oninput() {
     // A key says whose it is.
     const typed = key.value.trim();
     const owner = place.keys && typed.length > 20 && PLACES.findLast(({ begins }) => begins && typed.startsWith(begins));
     if (owner && owner !== place) turnTo(owner);
   } });
-  const insecure = el("input", { type: "checkbox" });
   const [speaks, from] = [el("span", {}, "Responses API, or Anthropic’s"), el("span")];
   const parts = {
     url: field("Address", url, speaks),
     key: field("Key", key, from),
-    insecure: el("label", { class: "check" }, insecure, "Accept its self-signed certificate"),
   };
   const tray = el("div", { class: "tray", role: "radiogroup", "aria-label": "Whose models" }, PLACES.map((one) => el("label", {},
     el("input", { type: "radio", name: "place", onclick({ detail }) { turnTo(one); if (detail) startTyping(); } }), one.name)));
   const go = el("button", { class: "go" });
-  /** What follows from the address. */
-  const look = () => {
-    parts.insecure.hidden = Boolean(place.keys) || !/^https:/i.test(url.value.trim());
-  };
   const turnTo = (one) => {
     place = one;
     const at = PLACES.indexOf(one);
@@ -3787,19 +3780,17 @@ function addPlace() {
     parts.key.hidden = Boolean(one.hasNoKey);
     speaks.hidden = Boolean(one.url);
     url.value = one.url;
-    insecure.checked = false;
     // A key for one of them is nothing that the user's own server should get.
     if (!one.keys) key.value = "";
     key.placeholder = one.keys ? `${one.begins}…` : "";
     from.replaceChildren(one.keys ? el("a", { href: one.keys, target: "_blank", rel: "noopener noreferrer" }, "Get a key", icon("away")) : "Only if it needs one");
     go.textContent = one.url ? `Add ${one.name}` : "Add it";
-    look();
   };
   turnTo(PLACES[0]);
   const plan = el("div", { class: "ways" }, signInButton(undefined, true));
   openSheet("Add models", [plan, tray, ...Object.values(parts)], go, async (signal) => {
     const called = place.url ? place.called ?? place.name : "";
-    const { models } = await (await call("POST", "/providers", { url: url.value, key: key.value, name: called, insecure: insecure.checked }, signal)).json();
+    const { models } = await (await call("POST", "/providers", { url: url.value, key: key.value, name: called }, signal)).json();
     await lookAtPersonal();
     freshen();
     return plural(models.length, "model");

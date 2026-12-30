@@ -371,14 +371,8 @@ impl Personal {
     }
 
     /// Add an address with models. `key` can be empty.
-    pub async fn add_provider(
-        &self,
-        name: &str,
-        url: &str,
-        key: &str,
-        insecure: bool,
-    ) -> Result<String> {
-        let place = self.providers.add(name, url, key, insecure).await?;
+    pub async fn add_provider(&self, name: &str, url: &str, key: &str) -> Result<String> {
+        let place = self.providers.add(name, url, key).await?;
         self.take_models(Some(&place.id))?;
         Ok(place.id)
     }
