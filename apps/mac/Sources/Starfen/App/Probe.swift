@@ -126,7 +126,9 @@ enum Probe {
                 // Begins letters that aren't settled yet, as an input method for Chinese does: composes:<letters>
                 guard let editor = window?.firstResponder as? NSTextView else { print("composes: nobody takes the keys"); break }
                 editor.setMarkedText(rest, selectedRange: NSRange(location: (rest as NSString).length, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
-                print("composes: “\(editor.string)” · unsettled \(editor.hasMarkedText())")
+                try? await Task.sleep(for: .milliseconds(500))
+                let seen = editor.enclosingScrollView?.frame.height ?? editor.frame.height
+                print("composes: \(editor.string.count) letters · unsettled \(editor.hasMarkedText()) · the words need \(Int(editor.frame.height)) and have \(Int(seen))")
             case "cmd":
                 // Presses ⌘ with a letter, as the menu bar hears it: cmd:j. Never ⌘V, which is about the Mac's own clipboard.
                 // The letters of the event are worked out from the key, as for a real one: an event made up with letters goes to the wrong item.
@@ -311,6 +313,8 @@ enum Probe {
                 await model.source?.perform(.allowPairing(pairing.id), on: model)
             case "uninvite":
                 await model.source?.perform(.cancelInvite, on: model)
+            case "browser":
+                await model.source?.perform(.openInBrowser, on: model)
             case "remove":
                 // Takes the key of the first device that is called so, and isn't this one.
                 if let device = model.world.devices.first(where: { !$0.isHere && $0.note != "this Mac" && ($0.name.contains(rest) || $0.id == rest) }) {
@@ -971,7 +975,7 @@ enum Probe {
             view.subviews.forEach(gather)
         }
         if let content = window?.contentView { gather(content) }
-        guard let window, let field = texts.compactMap({ $0 as? NSTextField }).last(where: \.isEditable) else {
+        guard let window, let field = texts.last(where: { $0 is LinesView || ($0 as? NSTextField)?.isEditable == true }) else {
             return print("field: none to write in among \(Set(texts.map { "\(type(of: $0))" }).sorted())")
         }
         let box = model.tab == .fen ? AppModel.fenBox : model.currentWork?.id ?? ""
@@ -983,6 +987,7 @@ enum Probe {
         ownPasteboard.clearContents()
         if !files.isEmpty { ownPasteboard.writeObjects(files) }
         if let words { ownPasteboard.setString(words, forType: .string) }
+        var written: String { String(((field as? NSTextField)?.stringValue ?? (field as? NSTextView)?.string ?? "").prefix(40)) }
         switch fields.first ?? "" {
         case "focus":
             let took = window.makeFirstResponder(field)
@@ -997,19 +1002,19 @@ enum Probe {
             let highlighted = model.dropping
             let took = editor.performDragOperation(drag)
             try? await Task.sleep(for: .milliseconds(900))
-            print("field drop: wants \(entered == .copy ? "a copy" : "\(entered.rawValue)") · lit \(highlighted ?? "nothing") · took \(took) · text “\(field.stringValue.prefix(40))” · box \(model.attachments(in: box).map(\.name))")
+            print("field drop: wants \(entered == .copy ? "a copy" : "\(entered.rawValue)") · lit \(highlighted ?? "nothing") · took \(took) · text “\(written)” · box \(model.attachments(in: box).map(\.name))")
         case "paste":
             guard let editor = window.firstResponder as? NSTextView else { return print("field paste: the keys aren’t in an editor") }
             // Words are the field's own to paste, and it takes them from the Mac's clipboard: that is never tried here.
             guard !files.isEmpty else { return print("field paste: only files are tried") }
             editor.paste(nil)
             try? await Task.sleep(for: .milliseconds(900))
-            print("field paste: text “\(field.stringValue.prefix(40))” · box \(model.attachments(in: box).map(\.name))")
+            print("field paste: text “\(written)” · box \(model.attachments(in: box).map(\.name))")
         case "cmdv":
             // On the way that the real keys take: through the menu bar, to whoever has them.
             await useEditKeys(["v"], in: window)
             try? await Task.sleep(for: .milliseconds(1000))
-            print("field ⌘V: text “\(field.stringValue.prefix(40))” · box \(model.attachments(in: box).map(\.name))")
+            print("field ⌘V: text “\(written)” · box \(model.attachments(in: box).map(\.name))")
         default:
             print("field: \(fields.first ?? "")?")
         }

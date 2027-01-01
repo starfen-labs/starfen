@@ -101,9 +101,10 @@ extension Probe {
                 window.makeFirstResponder(nil)
                 await press(at: point, in: window)
                 try? await Task.sleep(for: .milliseconds(150))
-                let field = (window.firstResponder as? NSTextView)?.delegate as? NSTextField
+                let lines = window.firstResponder as? LinesView
+                let field: NSView? = lines ?? (window.firstResponder as? NSTextView)?.delegate as? NSTextField
                 let isIts = field.map { $0.convert($0.bounds, to: nil).intersects(place) } ?? false
-                print("beside \(field?.placeholderAttributedString?.string ?? field?.placeholderString ?? "?") in \(type(of: window)) at \(Int(place.minX)),\(Int(place.minY)) \(Int(place.width))x\(Int(place.height)): \(isIts ? "takes the keys" : "NOBODY types")")
+                print("beside \(field?.accessibilityLabel() ?? "?") in \(type(of: window)) at \(Int(place.minX)),\(Int(place.minY)) \(Int(place.width))x\(Int(place.height)): \(isIts ? "takes the keys" : "NOBODY types")")
             }
         }
     }
