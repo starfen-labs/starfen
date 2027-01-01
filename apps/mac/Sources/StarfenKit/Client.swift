@@ -469,6 +469,9 @@ public struct StarfenClient: Sendable {
         return try await call("POST", "/v1/pairings", .object(asked))
     }
 
+    /// A link that lets a browser on the server's own computer in, good for a minute. Only the owner gets one.
+    public func linkHere() async throws -> String { try await call("POST", "/v1/pairings", ["trusted": true])["link"].text }
+
     /// The pairing as it is, or as it becomes within some seconds.
     public func pairing(_ id: String, wait: Int? = nil) async throws -> JSON {
         try await get(StarfenClient.path("/v1/pairings/\(id)", [("wait", wait.map(String.init))]))

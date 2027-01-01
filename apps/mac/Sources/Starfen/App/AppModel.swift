@@ -918,6 +918,8 @@ enum Intent: Sendable, Equatable {
     /// Makes a code for a new device. It is for the way that the user chose, if there was one to choose.
     case invite(DeviceScope, by: Way? = nil)
     case cancelInvite
+    /// Shows Starfen in the browser of this Mac, which is let in by that.
+    case openInBrowser
     case setModel(work: String, String)
     /// Asks an agent how much of the user's plan is left. A piece of work of its can also tell what that cost.
     case askUsage(agent: String, work: String?)

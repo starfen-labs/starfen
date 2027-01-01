@@ -100,6 +100,43 @@ struct ReachRows: View {
     }
 }
 
+/// Takes an address along, and says so with a check for a moment.
+private struct CopiesLink: View {
+    let link: String
+    @Environment(AppModel.self) private var model
+    @Environment(\.theme) private var theme
+    @State private var copies = 0
+    @State private var isCopied = false
+    @State private var isOver = false
+
+    var body: some View {
+        Button {
+            model.pasteboard.clearContents()
+            model.pasteboard.setString(link, forType: .string)
+            copies += 1
+            isCopied = true
+        } label: {
+            Image(systemName: isCopied ? "checkmark" : "doc.on.doc").font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(isCopied ? theme.text(.green) : isOver ? theme.text : theme.text3)
+                .turns(isCopied, alignment: .center)
+                .frame(width: 26, height: 24)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(theme.ink.opacity(isOver ? 0.09 : 0)))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+        .hovers($isOver)
+        .animation(Motion.quick, value: isCopied)
+        // It is taller than the line it stands in, and the row stays as it is.
+        .padding(.vertical, -5)
+        .help("Copy \(link)")
+        .accessibilityLabel(isCopied ? "Copied" : "Copy \(link)")
+        .task(id: copies) {
+            guard isCopied, (try? await Task.sleep(for: .seconds(1.6))) != nil else { return }
+            isCopied = false
+        }
+    }
+}
+
 /// One of those rows. What stands under the name gives way to how it is now, and the row grows for words that need more room.
 private struct ReachRow<Does: View>: View {
     let title: String
@@ -147,8 +184,11 @@ private struct ReachRow<Does: View>: View {
 
     @ViewBuilder private func line(isStuck: Bool) -> some View {
         if case .address(let address) = standing {
-            Text(address).font(.code(11.5)).foregroundStyle(theme.text(.glacier)).lineLimit(1).truncationMode(.middle)
-                .textSelection(.enabled)
+            HStack(spacing: 3) {
+                Text(address).font(.code(11.5)).foregroundStyle(theme.text(.glacier)).lineLimit(1).truncationMode(.middle)
+                    .textSelection(.enabled)
+                if let link = standing.link { CopiesLink(link: link) }
+            }
         } else {
             HStack(alignment: .top, spacing: 7) {
                 if isStuck {

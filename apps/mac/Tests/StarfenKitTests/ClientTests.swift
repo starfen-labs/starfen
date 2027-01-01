@@ -499,6 +499,13 @@ private final class Tagged: Transport, @unchecked Sendable {
         #expect(asked == [[:], ["scopes": ["*:write"], "address": .string(DemoWorld.nearby)]])
     }
 
+    @Test func aBrowserOnTheSameMacIsLetInByTheOwnersLink() async throws {
+        let ear = Ear()
+        _ = try? await StarfenClient(transport: ear).linkHere()
+        #expect(ear.requests.map(\.path) == ["/v1/pairings"])
+        #expect(try JSON(data: ear.requests.first?.body ?? Data()) == ["trusted": true])
+    }
+
     @Test func whatIsLeftOfAPlanIsAskedWithoutAnyConversation() async throws {
         let ear = Ear()
         _ = try await StarfenClient(transport: ear).quota(of: "codex")

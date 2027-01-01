@@ -14,12 +14,20 @@ struct DevicesPane: View {
             ZStack(alignment: .bottomTrailing) {
                 PageHead(title: "Devices", about: isAlone ? "Only this Mac looks in so far." : "Click a window to see it, or to remove it.")
                     .allowsHitTesting(false)
-                Button { model.perform(.invite(.cantManage)) } label: { Label("Add a device", systemImage: "plus") }
-                    .buttonStyle(.star(.plain))
-                    .opacity(isAdding ? 0 : 1)
-                    .disabled(isAdding)
-                    .animation(Motion.quick, value: isAdding)
-                    .padding(.bottom, 22)
+                HStack(spacing: 8) {
+                    // Only the owner's own Mac can let its browser in without a code to compare.
+                    if model.isHere {
+                        Button { model.perform(.openInBrowser) } label: { Label("Open in browser", systemImage: "globe") }
+                            .buttonStyle(.star(.plain))
+                            .help("Starfen in the browser of this Mac")
+                    }
+                    Button { model.perform(.invite(.cantManage)) } label: { Label("Add a device", systemImage: "plus") }
+                        .buttonStyle(.star(.plain))
+                        .opacity(isAdding ? 0 : 1)
+                        .disabled(isAdding)
+                        .animation(Motion.quick, value: isAdding)
+                }
+                .padding(.bottom, 22)
             }
             .padding(.horizontal, 24)
             .padding(.top, 52)
