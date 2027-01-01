@@ -76,6 +76,10 @@ impl Reader {
             }
             Some("status") => {
                 if line["status"] == "compacting" {
+                    // It says so again and again until it's done, each time with another ID.
+                    if self.compacting.is_some() {
+                        return Vec::new();
+                    }
                     let id = text(&line["uuid"]);
                     self.compacting = Some(id.clone());
                     return vec![Step::Began, Step::Compacting { id }];
@@ -238,6 +242,8 @@ impl Reader {
     fn end(&mut self, line: &Value) -> Vec<Step> {
         let spoke = std::mem::take(&mut self.spoke);
         self.is_writing = false;
+        // A summary that was broken off doesn't come any more.
+        (self.compacting, self.sizes) = (None, None);
         let said = line["result"].as_str().unwrap_or_default();
         if line["is_error"] == true {
             let error = line["errors"][0].as_str().unwrap_or(said);
@@ -447,6 +453,18 @@ mod tests {
         let line =
             json!({ "type": "assistant", "parent_tool_use_id": "toolu_1", "message": message });
         assert_eq!(Reader::default().read(&line), []);
+    }
+
+    #[test]
+    fn it_sums_up_once_however_often_it_says_so() {
+        let mut reader = Reader::default();
+        let says = |id: &str| json!({ "type": "system", "subtype": "status", "status": "compacting", "uuid": id });
+        let begun = |id: &str| [Step::Began, Step::Compacting { id: id.into() }];
+        assert_eq!(reader.read(&says("c1")), begun("c1"));
+        assert_eq!(reader.read(&says("c2")), []);
+        // The user stopped it, and later it begins anew.
+        reader.read(&json!({ "type": "result", "is_error": false, "result": "" }));
+        assert_eq!(reader.read(&says("c3")), begun("c3"));
     }
 
     #[test]
