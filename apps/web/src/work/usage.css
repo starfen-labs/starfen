@@ -1,0 +1,373 @@
+/* What is left of the user's plans. A line runs out from the right, and has a colour that warns
+   only where little is left: a fifth is ember, a tenth is flare. */
+@layer places {
+  [data-level] {
+    --level: var(--green);
+    --level-word: var(--text);
+  }
+
+  [data-level="high"] {
+    --level: var(--ember);
+    --level-word: var(--word-ember);
+  }
+
+  [data-level="full"] {
+    --level: var(--flare);
+    --level-word: var(--word-flare);
+  }
+
+  .left-bar {
+    display: block;
+    height: 5px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--sf-fg) 12%, transparent);
+    overflow: hidden;
+  }
+
+  .left-bar > i {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: var(--level, transparent);
+    translate: calc((var(--left) - 1) * 100%);
+    transition:
+      translate var(--glide-time) var(--glide),
+      background-color 400ms ease-out;
+  }
+
+  /* A chip for each agent, under the list of work. */
+  .glances {
+    display: flex;
+    gap: 6px;
+    padding: 6px var(--s1) var(--s1);
+  }
+
+  /* Each is as wide as its words need, and what is left is shared. */
+  .glance {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    min-width: 0;
+    height: calc(28px + var(--touch));
+    padding: 0 6px;
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--sf-fg) 7%, transparent);
+    color: var(--text-3);
+    font-size: 0.72rem;
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+    transition:
+      background-color var(--hover-time) ease-out,
+      scale var(--spring-time) var(--spring);
+  }
+
+  .glance[data-known="true"] {
+    color: var(--level-word, var(--text));
+  }
+
+  .glance:active {
+    scale: 0.97;
+  }
+
+  @media (hover: hover) {
+    .glance:hover {
+      background: color-mix(in srgb, var(--sf-fg) 13%, transparent);
+    }
+  }
+
+  /* The panel is as large whoever it is about, and what is in it stays in its place. */
+  .usage-sheet {
+    display: flex;
+    flex-direction: column;
+    height: min(560px, 86dvh);
+    padding: var(--s4);
+  }
+
+  .usage-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 32px;
+  }
+
+  .usage-head h2 {
+    margin: 0;
+    font-size: 1.0625rem;
+    font-weight: 700;
+  }
+
+  .usage-plan {
+    flex: 1;
+    color: var(--text-3);
+    font-size: 0.78rem;
+    text-align: end;
+    white-space: nowrap;
+  }
+
+  .usage-agents {
+    --round: 999px;
+    margin-top: var(--s3);
+  }
+
+  .this-talk {
+    display: flex;
+    align-items: center;
+    gap: var(--s3);
+    min-height: 60px;
+    margin-top: var(--s4);
+    padding: 10px 14px;
+    border-radius: 14px;
+    background: color-mix(in srgb, var(--sf-fg) 5%, transparent);
+    font-size: 0.8125rem;
+    font-weight: 500;
+  }
+
+  .this-talk p {
+    margin: 0;
+  }
+
+  .this-talk small {
+    display: block;
+    color: var(--text-3);
+    font-size: 0.72rem;
+    font-variant-numeric: tabular-nums;
+    font-weight: 400;
+  }
+
+  .this-talk svg {
+    rotate: -90deg;
+    fill: none;
+    stroke-width: 5;
+  }
+
+  .this-talk circle {
+    stroke: color-mix(in srgb, var(--sf-fg) 12%, transparent);
+  }
+
+  .this-talk circle + circle {
+    stroke: var(--violet);
+    stroke-dasharray: 1;
+    transition: stroke-dashoffset var(--glide-time) var(--glide);
+  }
+
+  .this-talk[data-full="true"] circle + circle {
+    stroke: var(--ember);
+  }
+
+  /* There are three places for limits even while there are none, so what is below them stays where it is. */
+  .usage-limits {
+    position: relative;
+    display: grid;
+    flex: none;
+    gap: 12px;
+    max-height: 186px;
+    margin-top: var(--s5);
+    scrollbar-width: none;
+  }
+
+  .limit-line {
+    display: grid;
+    align-content: start;
+    gap: 6px;
+    height: 54px;
+    font-size: 0.8125rem;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .limit-line[aria-hidden] {
+    visibility: hidden;
+  }
+
+  .limit-line p {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 6px;
+    margin: 0;
+    font-weight: 500;
+  }
+
+  .limit-line b {
+    flex: none;
+    color: var(--level-word);
+    font-weight: 600;
+  }
+
+  .limit-line small {
+    color: var(--text-3);
+    font-size: 0.7rem;
+  }
+
+  .usage-none {
+    display: grid;
+    flex: 1;
+    align-content: center;
+    justify-items: center;
+    gap: var(--s2);
+    padding: var(--s4);
+    color: var(--text-3);
+  }
+
+  .usage-none p {
+    max-width: 32ch;
+    margin: 0;
+    color: var(--text-2);
+    font-size: 0.8125rem;
+    text-align: center;
+    text-wrap: balance;
+  }
+
+  .usage-limits > .usage-none {
+    position: absolute;
+    inset: 0;
+  }
+
+  .usage-habits {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 10px;
+    min-height: 0;
+    margin-top: var(--s5);
+  }
+
+  .usage-habits > header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--s2);
+  }
+
+  .usage-habits > header > .glass {
+    --round: 999px;
+  }
+
+  .usage-habits .segments > button {
+    height: calc(22px + var(--touch));
+    padding: 0 10px;
+    font-size: 0.72rem;
+  }
+
+  .usage-habits h3 {
+    margin: 0;
+    color: var(--text-2);
+    font-size: 0.8125rem;
+    font-weight: 600;
+  }
+
+  .usage-habits ul {
+    display: grid;
+    align-content: start;
+    gap: 6px;
+    flex: 1;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    border-radius: 12px;
+    list-style: none;
+    scrollbar-width: none;
+  }
+
+  /* As much of the line is tinted as it had to do with the use. */
+  .usage-habits li {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 9px 12px;
+    border-radius: 12px;
+    background:
+      linear-gradient(90deg, color-mix(in srgb, var(--sf-violet) 18%, transparent) var(--part), transparent 0),
+      color-mix(in srgb, var(--sf-fg) 5%, transparent);
+    font-size: 0.8125rem;
+    animation: arrives var(--arrive-time) var(--arrive) backwards;
+  }
+
+  .usage-habits li small {
+    display: block;
+    color: var(--text-3);
+    font-size: 0.7rem;
+  }
+
+  .usage-habits li b {
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+  }
+
+  .usage-asked {
+    display: grid;
+    justify-items: start;
+    gap: 4px;
+    padding-top: 10px;
+    color: var(--text-3);
+    font-size: 0.72rem;
+  }
+
+  .usage-asked p {
+    margin: 0;
+    color: var(--word-ember);
+  }
+
+  .usage-asked button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: calc(22px + var(--touch));
+    font-variant-numeric: tabular-nums;
+  }
+
+  .usage-asked button:disabled svg {
+    animation: turns 1s linear infinite;
+  }
+
+  /* One line that leads to all of that, where a piece of work tells how it goes on. */
+  .usage-line {
+    display: flex;
+    align-items: center;
+    gap: var(--s3);
+    width: 100%;
+    min-height: calc(40px + var(--touch));
+    padding: 8px 12px;
+    border-radius: 12px;
+    background: color-mix(in srgb, var(--sf-fg) 7%, transparent);
+    font-size: 0.72rem;
+    font-variant-numeric: tabular-nums;
+    text-align: start;
+  }
+
+  .usage-line > svg {
+    color: var(--text-3);
+  }
+
+  .usage-line-none {
+    flex: 1;
+    color: var(--text-2);
+    font-size: 0.8125rem;
+  }
+
+  .usage-part {
+    display: grid;
+    flex: 1;
+    gap: 5px;
+    min-width: 0;
+    color: var(--text-3);
+    white-space: nowrap;
+  }
+
+  .usage-part b {
+    color: var(--level-word);
+    font-weight: 600;
+  }
+
+  .usage-part .left-bar {
+    height: 3px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .usage-asked button:disabled svg {
+      animation: none;
+    }
+  }
+}

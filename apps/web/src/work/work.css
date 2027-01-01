@@ -1,0 +1,909 @@
+/* The list of all work: a card for what waits, folders with their work, and the way to History. */
+@layer places {
+  .begin-work {
+    gap: 6px;
+    margin-inline-start: auto;
+  }
+
+  /* On a phone the way into the sky stands here: its bar has no room for one more. */
+  .list-to-sky {
+    display: none;
+  }
+
+  @media (width < 640px) {
+    .list-to-sky {
+      display: grid;
+      margin-inline-start: auto;
+    }
+
+    .list-to-sky + .begin-work {
+      margin-inline-start: 0;
+    }
+  }
+
+  .needs-you {
+    display: grid;
+    flex: none;
+    margin: 0 var(--s2) var(--s2);
+    padding: var(--s2);
+    border-radius: 18px;
+    background: linear-gradient(160deg, color-mix(in srgb, var(--sf-ember) 30%, transparent), color-mix(in srgb, var(--sf-ember) 14%, transparent));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sf-ember) 52%, transparent);
+  }
+
+  .side > .fold-away {
+    flex: none;
+  }
+
+  @media (width < 640px) {
+    .needs-you {
+      margin-inline: var(--s3);
+    }
+  }
+
+  .needs-you h3 {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 2px 2px var(--s1) var(--s2);
+    color: var(--word-ember);
+    font-size: 0.72rem;
+    font-weight: 650;
+  }
+
+  .needs-count {
+    min-width: 18px;
+    padding: 0 5px;
+    border-radius: 9px;
+    background: var(--sf-ember);
+    color: var(--sf-on-aurora);
+    font-size: 0.6875rem;
+    font-variant-numeric: tabular-nums;
+    line-height: 18px;
+    text-align: center;
+  }
+
+  .needs-line {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-height: calc(46px + var(--touch) / 2);
+    margin: 0 -4px;
+    padding: 0 var(--s2) 0 5px;
+    border-radius: 13px;
+    transition: scale var(--hover-time) ease-out;
+  }
+
+  .needs-line:active {
+    scale: 0.98;
+  }
+
+  .needs-line .name {
+    font-weight: 600;
+  }
+
+  .needs-line > svg {
+    color: var(--word-ember);
+    opacity: 0.6;
+  }
+
+  .needs-wish {
+    color: var(--word-ember);
+    font-size: 0.72rem;
+  }
+
+  .needs-wish[data-kind="approval"] {
+    font-family: var(--sf-font-mono);
+    font-size: 0.6875rem;
+  }
+
+  @media (hover: hover) {
+    .needs-line:hover {
+      background: color-mix(in srgb, var(--sf-fg) 8%, transparent);
+    }
+  }
+
+  .needs-more {
+    justify-self: start;
+    padding: var(--s1) var(--s2);
+    color: var(--text-2);
+    font-size: 0.72rem;
+  }
+
+  .work-list {
+    position: relative;
+    align-content: start;
+    gap: var(--s2);
+    transition: padding-top var(--fold-time) var(--fold);
+  }
+
+  .work-folder {
+    display: grid;
+  }
+
+  /* While it stands open, a line that glides among the others isn't cut off at the folder's edge. */
+  .work-folder > .folds[data-open="true"] > * {
+    overflow: visible;
+    transition:
+      opacity 260ms ease-out 120ms,
+      visibility 0s,
+      overflow allow-discrete 0s var(--fold-time);
+  }
+
+  .work-folder-head {
+    display: flex;
+    align-items: center;
+  }
+
+  .work-folder-name {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    height: calc(28px + var(--touch) / 2);
+    padding: 0 var(--s2);
+    color: var(--text-3);
+    font-size: 0.72rem;
+    font-weight: 600;
+    text-align: start;
+  }
+
+  @media (hover: hover) {
+    .work-folder-name:hover {
+      color: var(--text-2);
+    }
+  }
+
+  .work-folder-name .turns {
+    flex: none;
+    rotate: 90deg;
+    transition: rotate var(--fold-time) var(--fold);
+  }
+
+  .work-folder-name[aria-expanded="false"] .turns {
+    rotate: 0deg;
+  }
+
+  .work-folder-new {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    border-radius: 8px;
+    color: var(--text-3);
+    opacity: 0;
+    transition: opacity var(--hover-time) ease-out;
+  }
+
+  .work-folder-new:focus-visible {
+    opacity: 1;
+  }
+
+  @media (hover: hover) {
+    .work-folder-head:hover .work-folder-new {
+      opacity: 1;
+    }
+
+    .work-folder-new:hover {
+      background: var(--hovered);
+      color: var(--text);
+    }
+  }
+
+  @media (hover: none) and (pointer: coarse) {
+    .work-folder-new {
+      opacity: 1;
+    }
+  }
+
+  .work-lines {
+    display: grid;
+    gap: 2px;
+  }
+
+  .work-line {
+    position: relative;
+    border-radius: 13px;
+  }
+
+  /* It stands on the page with others. */
+  .work-line[data-stands]::before {
+    content: "";
+    position: absolute;
+    top: calc(50% - 12px);
+    left: 1px;
+    z-index: 1;
+    width: 3px;
+    height: 24px;
+    border-radius: 2px;
+    background: var(--sf-text-violet);
+    pointer-events: none;
+  }
+
+  .work-row {
+    gap: 10px;
+    min-height: calc(46px + var(--touch) / 2);
+    padding: 0 10px 0 8px;
+    border-radius: 13px;
+    /* A finger that goes to the side takes the line along. */
+    touch-action: pan-y;
+    -webkit-touch-callout: none;
+  }
+
+  /* What letting go does shows in the room that the line leaves. */
+  .work-away {
+    position: absolute;
+    inset: 0 0 0 auto;
+    display: grid;
+    place-items: center;
+    width: max(0px, var(--gone) - 6px);
+    border-radius: 13px;
+    background: color-mix(in srgb, var(--sf-violet) 24%, transparent);
+    color: var(--sf-text-violet);
+    overflow: hidden;
+    visibility: hidden;
+    transition:
+      background-color 160ms ease-out,
+      color 160ms ease-out;
+  }
+
+  /* It goes out at the edge of the list, and isn't cut off there. */
+  .work-line[data-swiped] {
+    mask-image: linear-gradient(to right, transparent, #000 min(18px, var(--gone)));
+  }
+
+  .work-line[data-swiped] > .work-away {
+    visibility: inherit;
+  }
+
+  .work-line[data-swiped] > .work-row {
+    translate: calc(-1 * var(--gone)) 0;
+  }
+
+  .work-away > svg {
+    scale: 0.86;
+    transition: scale var(--spring-time) var(--spring);
+  }
+
+  .work-line:is([data-swiped="far"], [data-swiped="goes"]) > .work-away {
+    background: var(--sf-violet);
+    color: #fff;
+  }
+
+  .work-line:is([data-swiped="far"], [data-swiped="goes"]) > .work-away > svg {
+    scale: 1.12;
+  }
+
+  .work-line[data-swiped="goes"] > .work-away {
+    opacity: 0;
+    transition: opacity 130ms ease-out 120ms;
+  }
+
+  /* What can be done with a line shows under the pointer, and no word is under it. */
+  .work-acts {
+    position: absolute;
+    inset: 0 8px 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--hover-time) ease-out;
+  }
+
+  .work-acts button {
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    border-radius: 8px;
+    color: var(--text-2);
+  }
+
+  .work-line:has(.work-acts :focus-visible) .work-acts {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  @media (hover: hover) {
+    .work-line:hover .work-acts {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .work-line:hover > .work-row {
+      padding-inline-end: 66px;
+    }
+
+    .work-line:hover > .work-row > .line-sign {
+      display: none;
+    }
+
+    .work-acts button:hover {
+      background: var(--hovered);
+      color: var(--text);
+    }
+  }
+
+  .work-names {
+    display: grid;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .work-names .name {
+    font-size: 0.8125rem;
+    font-weight: 550;
+  }
+
+  .work-state {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--text-3);
+    font-size: 0.72rem;
+    font-weight: 400;
+  }
+
+  .line-sign {
+    display: grid;
+    flex: none;
+    place-items: center;
+    min-width: 14px;
+    color: var(--text-3);
+  }
+
+  .line-sign[data-what="wrong"] {
+    color: var(--word-flare);
+  }
+
+  /* What has something to tell stands in its own light. */
+  .work-row:is([data-tone="ember"], [data-tone="green"], [data-tone="flare"]) {
+    background:
+      linear-gradient(color-mix(in srgb, var(--tone) var(--deep), transparent) 0 0),
+      var(--lit);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone) 46%, transparent);
+    color: var(--text);
+  }
+
+  .work-row:is([data-tone="ember"], [data-tone="green"], [data-tone="flare"])[aria-current="page"] {
+    background:
+      linear-gradient(color-mix(in srgb, var(--tone) var(--deep), transparent) 0 0),
+      var(--chosen);
+    box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--tone) 78%, transparent);
+  }
+
+  .work-row:is([data-tone="ember"], [data-tone="green"], [data-tone="flare"]) .work-state {
+    color: var(--told);
+  }
+
+  .work-row:is([data-tone="ember"], [data-tone="green"], [data-tone="flare"]) .name {
+    font-weight: 650;
+  }
+
+  /* Those of a folded folder, each a small mark in its light. */
+  .work-few {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 3px;
+    padding-inline-end: var(--s2);
+  }
+
+  .work-few button {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    border-radius: 7px;
+    background: color-mix(in srgb, var(--sf-fg) 6%, transparent);
+    transition:
+      background-color var(--hover-time) ease-out,
+      box-shadow var(--hover-time) ease-out;
+  }
+
+  .work-few button > .dot {
+    position: absolute;
+    top: -2px;
+    right: -2px;
+  }
+
+  .work-few button:is([data-tone="ember"], [data-tone="green"], [data-tone="flare"]) {
+    background: color-mix(in srgb, var(--tone) 34%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone) 60%, transparent);
+  }
+
+  .work-few button[aria-current="page"] {
+    background: var(--chosen);
+  }
+
+  .work-few .count {
+    margin: 0 0 0 3px;
+  }
+
+  .count {
+    flex: none;
+    margin-inline-start: auto;
+    color: var(--text-3);
+    font-size: 0.72rem;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .dot.pulses {
+    animation: pulses 1.6s ease-in-out infinite;
+  }
+
+  @keyframes pulses {
+    50% {
+      opacity: 0.35;
+      scale: 0.8;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .dot.pulses {
+      animation: none;
+    }
+  }
+
+  /* The head of one piece of work: whose it is, what it is called, where it works. */
+  .work-head {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: var(--s3);
+    width: min(640px + 48px, 100%);
+    margin-inline: auto;
+    padding: var(--s3) var(--s6) var(--s1);
+  }
+
+  @container page (width < 560px) {
+    .work-head {
+      padding-inline: var(--s3);
+    }
+  }
+
+  /* The way back to the list stands before it all. */
+  @media (width < 900px) {
+    .work-head {
+      width: 100%;
+      min-height: 48px;
+      padding: 0 var(--s3) 0 var(--s2);
+    }
+
+    .work-head > .back {
+      margin-inline-end: calc(var(--s2) * -1);
+    }
+  }
+
+  @media (width < 640px) {
+    .work-head {
+      gap: var(--s2);
+    }
+  }
+
+  .work-head-names {
+    display: grid;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .work-head h1 {
+    font-size: 0.95rem;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+  }
+
+  .work-folder-path {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    margin: 0;
+    color: var(--sf-text-glacier);
+    font-family: var(--sf-font-mono);
+    font-size: 0.7rem;
+  }
+
+  .work-folder-path svg {
+    color: var(--text-3);
+  }
+
+  /* Where the box to write in would be, under work that is open in another app. */
+  .there-place {
+    flex: none;
+    width: min(640px + 2 * var(--pad, 24px), 100%);
+    margin-inline: auto;
+    padding: var(--s2) var(--pad, 24px) max(var(--s3), var(--edge-bottom));
+  }
+
+  .there-bar {
+    --round: 22px;
+    display: flex;
+    align-items: center;
+    gap: var(--s3);
+    min-height: 44px;
+    padding: 6px 7px 6px 15px;
+  }
+
+  .there-bar > svg {
+    color: var(--text-2);
+  }
+
+  .there-says {
+    flex: 1;
+    min-width: 0;
+    font-size: 0.8125rem;
+    line-height: 1.4;
+  }
+
+  .there-says b {
+    font-weight: 600;
+  }
+
+  .there-says span {
+    color: var(--text-3);
+  }
+
+  @container page (width < 560px) {
+    .there-place {
+      --pad: 12px;
+    }
+
+    .there-says :is(b, span) {
+      display: block;
+    }
+  }
+
+  .work-name-field {
+    width: 100%;
+    height: 26px;
+    padding: 0 var(--s2);
+    margin-inline-start: calc(var(--s2) * -1);
+    border-radius: 8px;
+    background: var(--well);
+    box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--sf-violet) 70%, transparent);
+    font-size: max(0.95rem, calc(13px + var(--touch) * 3 / 8));
+    font-weight: 650;
+  }
+
+  .empty-page {
+    display: grid;
+    flex: 1;
+    align-content: center;
+    justify-items: center;
+    gap: var(--s3);
+    padding: var(--s6);
+    text-align: center;
+  }
+
+  .empty-page h1 {
+    font-size: 1.75rem;
+    letter-spacing: -0.025em;
+  }
+
+  .empty-page p {
+    max-width: 36ch;
+    text-wrap: balance;
+    color: var(--text-2);
+    font-size: 0.845rem;
+  }
+
+  /* History: what was archived, in one sheet. */
+  .history-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--s3);
+  }
+
+  .history-tools {
+    display: flex;
+    align-items: center;
+    gap: var(--s2);
+    margin-bottom: var(--s4);
+  }
+
+  .history-search {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: var(--s2);
+    width: 210px;
+  }
+
+  /* As wide with either of its words, so that the field beside it stays when the first letter is in it. */
+  .history-clears {
+    min-width: 116px;
+    color: var(--word-flare);
+  }
+
+  .history-rows {
+    display: grid;
+    padding: var(--s1);
+    list-style: none;
+  }
+
+  .history-row {
+    display: flex;
+    align-items: center;
+    gap: var(--s1);
+    padding-inline-end: var(--s2);
+  }
+
+  .history-opens {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: var(--s3);
+    min-width: 0;
+    min-height: 52px;
+    padding: 0 var(--s2) 0 var(--s3);
+    border-radius: 14px;
+    text-align: start;
+    transition: background-color var(--hover-time) ease-out;
+  }
+
+  .history-folder {
+    max-width: 32%;
+    color: var(--text-3);
+    font-size: 0.72rem;
+  }
+
+  .history-open {
+    flex: none;
+    padding: 5px 13px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--violet) 13%, transparent);
+    color: var(--sf-text-violet);
+    font-size: 0.78rem;
+    font-weight: 600;
+    transition: background-color var(--hover-time) ease-out;
+  }
+
+  @media (hover: hover) {
+    .history-opens:not(:disabled):hover {
+      background: color-mix(in srgb, var(--sf-fg) 5%, transparent);
+    }
+
+    .history-opens:not(:disabled):hover .history-open {
+      background: color-mix(in srgb, var(--violet) 26%, transparent);
+    }
+  }
+
+  .history-rows > * + * .history-row {
+    box-shadow: inset 0 1px 0 var(--edge);
+  }
+
+  .history-none {
+    padding: var(--s8) 0;
+    color: var(--text-3);
+    font-size: 0.845rem;
+    text-align: center;
+  }
+}
+
+/* How one piece of work goes on, and new work: sheets over the page. */
+@layer places {
+  .sheet-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: var(--s4) var(--s3) 0 var(--s5);
+  }
+
+  .sheet-head h2 {
+    font-size: 1.05rem;
+    letter-spacing: -0.015em;
+  }
+
+  .goes-on {
+    display: flex;
+    flex-direction: column;
+    max-height: min(680px, 86dvh);
+  }
+
+  .goes-on-parts {
+    padding: 0 var(--s4) var(--s5);
+  }
+
+  .goes-on-parts .part-title {
+    padding-top: var(--s4);
+  }
+
+  .goes-on-parts .effort {
+    padding-top: var(--s2);
+  }
+
+  .goes-on-parts .effort .part-title {
+    padding: 0;
+  }
+
+  .goes-on-parts > .words {
+    padding: var(--s2) var(--s1) 0;
+  }
+
+  .goes-on-parts .part-head {
+    padding-bottom: 0;
+  }
+
+  .goes-on-parts .part-head > .part-title {
+    padding-top: 5px;
+  }
+
+  .goes-on-parts .own-folders {
+    margin: 0 var(--s1) var(--s4);
+  }
+
+  .goes-on-parts .own-folder {
+    min-height: calc(30px + var(--touch) / 2);
+  }
+
+  /* How full its mind is, as a thin line. */
+  .how-full {
+    --level: var(--green);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 var(--s1) var(--s3);
+    color: var(--text-3);
+    font-size: 0.72rem;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .how-full .left-bar {
+    flex: 1;
+    height: 3px;
+  }
+
+  /* What there is to know before saying more, over the box. */
+  .above .fold-away > div {
+    display: grid;
+    justify-items: center;
+  }
+
+  .above-note {
+    --round: 16px;
+    display: flex;
+    align-items: center;
+    gap: var(--s2);
+    min-height: calc(30px + var(--touch));
+    margin: 5px var(--s3) 0;
+    padding: 5px 13px;
+    color: var(--text-2);
+    font-size: 0.75rem;
+    text-align: start;
+  }
+
+  .above-note b {
+    color: var(--text);
+    font-weight: 600;
+  }
+
+  .above-note > svg {
+    color: var(--text-3);
+  }
+
+  .above-note.next-need {
+    color: var(--word-ember);
+    font-weight: 600;
+  }
+
+  .above-note:is(button):active {
+    scale: 0.98;
+  }
+
+  .afresh {
+    padding: var(--s5) 0 var(--s2);
+    color: var(--text-3);
+    font-size: 0.72rem;
+    text-align: center;
+  }
+
+  .afresh p {
+    margin: 0;
+  }
+
+  .afresh .between {
+    color: var(--text-2);
+    font-weight: 600;
+  }
+
+  .new-work {
+    display: grid;
+    gap: var(--s2);
+    padding: var(--s2) var(--s2) var(--s4);
+  }
+
+  .new-work .composer {
+    width: 100%;
+    padding: var(--s2) var(--s2) var(--s1);
+  }
+
+  .new-work-line {
+    display: flex;
+    align-items: center;
+    gap: var(--s3);
+    min-height: 34px;
+    padding: 0 var(--s4);
+  }
+
+  .new-work-label {
+    flex: none;
+    width: 22px;
+    color: var(--text-3);
+    font-size: 0.75rem;
+  }
+
+  .new-work-agents {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .agent-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: calc(28px + var(--touch) / 2);
+    padding: 0 11px 0 6px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--sf-fg) 6%, transparent);
+    box-shadow: inset 0 0 0 1px var(--edge);
+    font-size: 0.78rem;
+    font-weight: 550;
+    white-space: nowrap;
+    transition:
+      scale var(--quick-time) var(--quick),
+      background-color var(--hover-time) ease-out,
+      box-shadow var(--hover-time) ease-out;
+  }
+
+  .agent-chip:active {
+    scale: 0.96;
+  }
+
+  .agent-chip[aria-checked="true"] {
+    background: color-mix(in srgb, var(--sf-violet) 22%, transparent);
+    box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--sf-violet) 60%, transparent);
+  }
+
+  .new-work-says {
+    margin: var(--s1) var(--s2) 0;
+    padding: var(--s2) var(--s3);
+    border-radius: 12px;
+    background: color-mix(in srgb, var(--sf-green) 12%, transparent);
+    color: var(--text-2);
+    font-size: 0.78rem;
+  }
+
+  .new-work-says b {
+    color: var(--text);
+    font-weight: 600;
+  }
+
+  .over-mark {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--light) 22%, transparent);
+    color: var(--said);
+  }
+}
+
+/* A line that goes out of the list, or a folder with its last one: the others glide over its place. */
+@layer moods {
+  .work-list > .leaving {
+    z-index: -1;
+  }
+
+  .leaving > :is(.work-line, .work-folder) {
+    animation: clears 160ms ease-out forwards;
+  }
+}

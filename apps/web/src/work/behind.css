@@ -1,0 +1,182 @@
+/* What runs behind a piece of work: a small sign in its head, and all of it in a panel. */
+@layer places {
+  .behind-sign {
+    flex: none;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .behind {
+    display: grid;
+    padding: var(--s6);
+  }
+
+  /* What folds away takes the room under it along, and cuts nothing off at the sides. */
+  .behind > .fold-away {
+    margin-inline: calc(-1 * var(--s4));
+  }
+
+  .behind > .fold-away > div > * {
+    padding-bottom: var(--s4);
+  }
+
+  .behind > .fold-away > div > .foot-words,
+  .behind > .fold-away h3 {
+    padding-inline: var(--s4);
+  }
+
+  .behind h2 {
+    margin-bottom: var(--s4);
+    font-size: 1.125rem;
+    letter-spacing: -0.01em;
+  }
+
+  .behind h3 {
+    margin-bottom: var(--s1);
+    color: var(--text-3);
+    font-size: 0.72rem;
+    font-weight: 600;
+  }
+
+  /* The same session in a terminal. Its command is long, and nobody reads it: it is there to copy. */
+  .behind-resume {
+    display: flex;
+    align-items: center;
+    gap: var(--s3);
+    min-height: calc(44px + var(--touch) / 2);
+    margin-top: var(--s4);
+    padding: 0 var(--s4);
+    border-radius: 14px;
+    background: var(--raised);
+    color: var(--text-2);
+    font-size: 0.8125rem;
+    text-align: start;
+  }
+
+  @media (hover: hover) {
+    .behind-resume:hover {
+      background: var(--hovered);
+      color: var(--text);
+    }
+  }
+
+  /* As tall from the first moment as it is once it says what it is at. */
+  .behind-rows > .fold-away > div > .fold-row > button {
+    min-height: 54px;
+  }
+
+  .behind-name {
+    display: grid;
+    gap: 1px;
+  }
+
+  .behind-doing {
+    color: var(--text-3);
+    font-size: 0.75rem;
+    font-weight: 400;
+  }
+
+  .behind-mark {
+    position: relative;
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 18px;
+    color: var(--sf-text-green);
+  }
+
+  /* The light that goes round one that is at work. */
+  .behind-mark.is-on::after {
+    content: "";
+    position: absolute;
+    inset: -5px -4px;
+    border-radius: 50%;
+    background: conic-gradient(var(--sf-green) 28%, color-mix(in srgb, var(--sf-green) 20%, transparent) 0);
+    mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.5px));
+    animation: turns 1.6s linear infinite;
+  }
+
+  .behind-one {
+    display: grid;
+    justify-items: start;
+    gap: var(--s3);
+  }
+
+  .behind-one > .rail {
+    width: 100%;
+    margin-inline-start: 0;
+  }
+
+  .behind-one .turn-fold .rail,
+  .behind-one .fold-line {
+    margin-inline-start: 0;
+  }
+
+  .behind-asked {
+    width: 100%;
+    color: var(--text-3);
+    font-size: 0.78rem;
+    line-height: 1.5;
+    text-align: start;
+    white-space: pre-wrap;
+  }
+
+  .behind-words {
+    width: 100%;
+    font-size: 0.8438rem;
+    line-height: 1.55;
+  }
+
+  .behind-acts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--s2);
+  }
+
+  .behind-acts:empty {
+    display: none;
+  }
+
+  /* A button without a fill begins where the words above it do. */
+  .behind-acts > .quiet:first-child {
+    margin-inline-start: calc(-1 * var(--pad));
+  }
+
+  .behind-command {
+    max-width: 100%;
+    color: var(--text-2);
+    font-family: var(--sf-font-mono);
+    font-size: 0.75rem;
+    overflow-wrap: anywhere;
+  }
+
+  .behind-output {
+    width: 100%;
+    max-height: min(300px, 40dvh);
+    margin: 0;
+    padding: var(--s3) var(--s4);
+    overflow: auto;
+    overscroll-behavior: contain;
+    border-radius: 12px;
+    background: var(--well);
+    font-family: var(--sf-font-mono);
+    font-size: 0.72rem;
+    line-height: 1.55;
+  }
+
+  .behind-output i {
+    font-style: normal;
+  }
+
+  .log-faint {
+    color: var(--text-3);
+  }
+
+  .log-path,
+  .log-link {
+    color: var(--word-glacier);
+  }
+
+  .log-bad {
+    color: var(--word-flare);
+  }
+}

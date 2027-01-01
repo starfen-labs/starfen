@@ -1,0 +1,363 @@
+/* What a piece of work changed: its files in a row, the lines of one, and the line to go back along. */
+@layer places {
+  /* The talk and what changed take each other's place. The talk stays as it was read, out of sight. */
+  .work-part {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+    transition:
+      opacity var(--glide-time) var(--glide),
+      translate var(--glide-time) var(--glide),
+      visibility 0s;
+  }
+
+  .work-part[inert] {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    visibility: hidden;
+    translate: -28px 0;
+    transition-delay: 0s, 0s, var(--glide-time);
+  }
+
+  .changed {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+    animation: comes-over var(--glide-time) var(--glide);
+  }
+
+  @keyframes comes-over {
+    from {
+      opacity: 0;
+      translate: 28px 0;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .work-part {
+      transition: none;
+    }
+
+    .changed {
+      animation: none;
+    }
+  }
+
+  .changed .work-head {
+    width: min(980px + 48px, 100%);
+    flex-wrap: wrap;
+  }
+
+  .changed-about {
+    margin: 0;
+    color: var(--text-3);
+    font-size: 0.72rem;
+  }
+
+  .changed-page {
+    --round: 20px;
+    display: flex;
+    flex: 0 1 auto;
+    flex-direction: column;
+    gap: 10px;
+    width: min(980px, 100% - 48px);
+    min-height: 0;
+    margin: var(--s2) auto max(var(--s4), var(--edge-bottom));
+    padding: 14px;
+  }
+
+  .changed-top {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: var(--s3);
+  }
+
+  .changed-files {
+    display: flex;
+    flex: 1;
+    gap: 6px;
+    min-width: 0;
+    margin: -4px;
+    padding: 4px;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+
+  .changed-file {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 7px;
+    max-width: min(420px, 78vw);
+    height: calc(26px + var(--touch));
+    padding: 0 10px;
+    border-radius: 9px;
+    background: color-mix(in srgb, var(--sf-fg) 5%, transparent);
+    color: var(--text-2);
+    font-family: var(--sf-font-mono);
+    font-size: 0.72rem;
+    white-space: nowrap;
+    transition:
+      background-color var(--hover-time) ease-out,
+      color var(--hover-time) ease-out,
+      scale var(--spring-time) var(--spring);
+  }
+
+  .changed-file[aria-pressed="true"] {
+    background: color-mix(in srgb, var(--sf-fg) 14%, transparent);
+    color: var(--text);
+  }
+
+  @media (hover: hover) {
+    .changed-file:hover {
+      color: var(--text);
+    }
+  }
+
+  .changed-file:active {
+    scale: 0.96;
+  }
+
+  .changed-file :is(.came, .went) {
+    font-weight: 600;
+  }
+
+  .changed-lines {
+    display: flex;
+    flex: 0 1 auto;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+    border-radius: 12px;
+    background: var(--well);
+  }
+
+  .changed-lines .code-lines {
+    flex: 0 1 auto;
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+
+  .changed-none {
+    display: grid;
+    justify-items: center;
+    gap: var(--s2);
+    padding: var(--s8) 0;
+    color: var(--text-2);
+    font-size: 0.8125rem;
+    font-weight: 600;
+  }
+
+  .changed-none svg {
+    color: var(--text-3);
+  }
+
+  .changed-foot {
+    display: grid;
+    flex: none;
+    gap: var(--s3);
+    margin-top: auto;
+    padding: var(--s3) 6px 2px;
+  }
+
+  .changed-ways {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--s2);
+  }
+
+  .changed-ways p {
+    flex: 1 1 240px;
+    color: var(--text-2);
+    font-size: 0.78rem;
+  }
+
+  @media (width < 900px) {
+    .changed-back {
+      display: none;
+    }
+  }
+
+  @container page (width < 640px) {
+    .changed-page {
+      width: calc(100% - 16px);
+      margin-top: 0;
+      margin-bottom: max(var(--s2), var(--edge-bottom));
+      padding: 12px;
+    }
+
+    .changed-ways p {
+      flex-basis: 100%;
+    }
+  }
+
+  /* The sign that leads here has a green rim for as long as something was changed just now. */
+  .changes-sign {
+    transition:
+      box-shadow 500ms ease-out,
+      scale var(--spring-time) var(--spring),
+      background-color var(--hover-time) ease-out;
+  }
+
+  .changes-sign b {
+    font-weight: inherit;
+  }
+
+  .changes-sign span {
+    color: var(--text-3);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* A phone has the room for what the work is called. */
+  @media (width < 640px) {
+    .changes-sign {
+      gap: 5px;
+      padding-inline: 10px;
+    }
+
+    .changes-sign b {
+      display: none;
+    }
+  }
+
+  @media (width >= 640px) {
+    .changes-sign svg {
+      display: none;
+    }
+  }
+
+  .changes-sign[data-new="true"] {
+    box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--green) 75%, transparent);
+  }
+}
+
+/* The line of what the user said. */
+@layer parts {
+  .points {
+    display: grid;
+    gap: 7px;
+  }
+
+  .points-line {
+    position: relative;
+    height: 26px;
+    margin: 0 13px;
+    cursor: pointer;
+    touch-action: pan-y;
+  }
+
+  .points-line::before,
+  .points-kept {
+    position: absolute;
+    top: 11.5px;
+    left: 0;
+    height: 3px;
+    border-radius: 2px;
+    content: "";
+  }
+
+  .points-line::before {
+    right: 0;
+    background: color-mix(in srgb, var(--sf-fg) 14%, transparent);
+  }
+
+  .points-kept {
+    width: calc(100% * var(--at));
+    background: linear-gradient(90deg, var(--violet), var(--glacier));
+    transition: width var(--spring-time) var(--spring);
+  }
+
+  .points-line button {
+    position: absolute;
+    top: 0;
+    left: calc(100% * var(--place));
+    width: 26px;
+    height: 26px;
+    translate: -50% 0;
+  }
+
+  .points-line button::before,
+  .points-now {
+    position: absolute;
+    inset: 5px;
+    border: 2.5px solid var(--violet);
+    border-radius: 50%;
+    background: var(--sf-bg);
+    content: "";
+    transition:
+      inset var(--spring-time) var(--spring),
+      border-color var(--quick-time) ease-out,
+      background-color var(--quick-time) ease-out;
+  }
+
+  .points-line button[aria-checked="true"]::before {
+    inset: 1px;
+    border-width: 3px;
+    border-color: var(--glacier);
+    background: #fff;
+    box-shadow: 0 0 10px color-mix(in srgb, var(--glacier) 70%, transparent);
+  }
+
+  .points-now {
+    inset: 5px -8px 5px auto;
+    width: 16px;
+    border-color: color-mix(in srgb, var(--sf-fg) 30%, transparent);
+  }
+
+  .points-says {
+    position: relative;
+    display: flex;
+    margin: 0 13px;
+    color: var(--text-2);
+    font-size: 0.72rem;
+  }
+
+  /* The words stand under their point, and never past either end, nor over the word at the end. */
+  .points-point {
+    position: relative;
+    left: calc(100% * var(--at));
+    max-width: calc(100% - 160px);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    translate: calc(-100% * var(--at)) 0;
+  }
+
+  .points-end {
+    position: absolute;
+    right: -11px;
+    color: var(--text-3);
+  }
+
+  @container page (width < 640px) {
+    .points-point {
+      max-width: 100%;
+    }
+
+    .points-end {
+      display: none;
+    }
+  }
+}
+
+@layer moods {
+  .leaving > .changed {
+    height: 100%;
+    animation: goes-over var(--quick-time) var(--quick) forwards;
+  }
+
+  @keyframes goes-over {
+    to {
+      opacity: 0;
+      translate: 28px 0;
+    }
+  }
+}

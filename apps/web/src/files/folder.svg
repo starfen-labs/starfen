@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -6 120 120">
+  <defs>
+    <linearGradient id="back" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#3cc9d8"/><stop offset="1" stop-color="#1a93ab"/></linearGradient>
+    <linearGradient id="front" x1=".1" y1="0" x2=".9" y2="1"><stop stop-color="#b4f7fa"/><stop offset=".5" stop-color="#5fdce9"/><stop offset="1" stop-color="#86b4f8"/></linearGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#fff" stop-opacity=".95"/><stop offset=".45" stop-color="#fff" stop-opacity=".12"/><stop offset="1" stop-color="#fff" stop-opacity=".35"/></linearGradient>
+  </defs>
+  <path fill="url(#back)" d="M7 33a14 14 0 0 1 14-14h21.5a14 14 0 0 1 10.3 4.5l4 4.4a14 14 0 0 0 10.3 4.5H99a14 14 0 0 1 14 14v40a14 14 0 0 1-14 14H21a14 14 0 0 1-14-14z"/>
+  <path fill="url(#front)" d="M7 56a13 13 0 0 1 13-13h80a13 13 0 0 1 13 13v30.4a14 14 0 0 1-14 14H21a14 14 0 0 1-14-14z"/>
+  <path fill="none" stroke="url(#edge)" stroke-width="1.5" d="M7.75 56A12.25 12.25 0 0 1 20 43.75h80A12.25 12.25 0 0 1 112.25 56v30.4A13.25 13.25 0 0 1 99 99.65H21A13.25 13.25 0 0 1 7.75 86.4z"/>
+</svg>
