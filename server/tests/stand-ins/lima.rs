@@ -135,6 +135,8 @@ fn shell(computer: &str, words: &[String]) {
         hold(computer);
     } else if order.ends_with(" parts") {
         parts();
+    } else if order.ends_with(" shape") {
+        shape();
     } else if order.contains(" run ") {
         run(
             computer,
@@ -180,6 +182,18 @@ fn parts() {
         };
         say(&fs::read_to_string(file).unwrap_or_default());
     }
+}
+
+/// Everything is drawn larger until the input ends.
+fn shape() {
+    let mut input = io::stdin().lock();
+    let _ = input.read_until(0, &mut Vec::new());
+    skip(&mut input);
+    let scale = line(&mut input).unwrap_or_default();
+    add("told", &format!("drawn {}", scale.trim()));
+    say("ready\n");
+    while line(&mut input).is_some() {}
+    add("told", "drawn 1");
 }
 
 /// Runs a command, which only `sleep` really does. Its number stays in the computer meanwhile.

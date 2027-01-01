@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::UnixStream,
+    sync::watch,
 };
 use tracing::debug;
 
@@ -27,7 +28,7 @@ use super::{
     extract::{Body, Path},
 };
 use crate::{
-    computers::{Computer, Computers, Folder, Gate, Hand, screen::Act},
+    computers::{Computer, Computers, Folder, Gate, Hand, Shape, screen::Act},
     keys::{
         Keys,
         scope::{self, Area, Level},
@@ -237,7 +238,8 @@ pub async fn picture(
         .into_response())
 }
 
-/// The screen itself, live. It speaks VNC over a WebSocket, so clients such as noVNC can show it.
+/// The screen itself, live. It speaks VNC over a WebSocket, so clients such as noVNC can show it. A
+/// text is a [`Shape`] that it should have in the user's turn, or `null` if it should be as it is.
 pub async fn screen(
     State(computers): State<Arc<Computers>>,
     State(keys): State<Arc<Keys>>,
@@ -256,7 +258,12 @@ pub async fn screen(
                 None => std::future::pending().await,
             }
         };
-        if let Err(error) = show(client, &computer, screen, gone).await {
+        let (wish, wishes) = watch::channel(None);
+        tokio::spawn({
+            let computer = computer.clone();
+            async move { computers.follow(&computer, wishes).await }
+        });
+        if let Err(error) = show(client, &computer, screen, wish, gone).await {
             debug!("someone stopped watching {}: {error:#}", computer.id);
         }
     }))
@@ -267,6 +274,7 @@ async fn show(
     mut client: WebSocket,
     computer: &Arc<Computer>,
     mut screen: UnixStream,
+    wish: watch::Sender<Option<Shape>>,
     gone: impl Future<Output = ()>,
 ) -> anyhow::Result<()> {
     let _someone = computer.watch();
@@ -284,6 +292,9 @@ async fn show(
                 }
             },
             message = client.recv() => match message {
+                Some(Ok(Message::Text(shape))) => {
+                    wish.send_replace(serde_json::from_str(&shape)?);
+                }
                 Some(Ok(Message::Binary(bytes))) => {
                     let passed = gate.pass(&bytes, computer.hand() == Hand::User)?;
                     if passed.is_use {

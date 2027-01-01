@@ -265,11 +265,13 @@ computers/
   screen.rs         looks at a screen, and uses the mouse and the keyboard there
   parts.rs          knows what can be pressed or filled in on a screen, each with a number
   gate.rs           lets a client watch a screen, and use it when it's the user's turn
+  shape.rs          gives a screen the shape of the user's phone, and takes it back
   folders.rs        the folders of your computer that one sees
   linux/            what runs inside a Linux computer: its own scripts, as text in Rust files
     setup.rs        makes a computer for agents out of a plain Debian
     hold.rs         lets commands wait in there
     parts.rs        asks the programs in there what can be pressed
+    shape.rs        lets the windows in there fit a phone
 ```
 
 This is what happens when the agent wants to use the mouse:
@@ -287,6 +289,7 @@ personal/turn.rs              lets the model see that picture, and the new list
 - **It's up to the user whether it has one at all.** With `computer` switched off in what it may do, it has no tools for one, so it never makes one, and nothing is downloaded for it.
 - **The first one takes a few minutes, and the next ones seconds.** Starfen gets Debian's own image, checks it, and installs a desktop there. That's the template. Each computer is a copy of it, which takes no time, and hardly any room until something changes in there. If no new one comes for a while, the template [goes](#what-it-keeps), and the next one takes a few minutes again. A change to `linux/setup.rs` makes a new template with the next new computer, and the old one goes. A computer that's there already gets what's new the next time that it's turned on, and all that's in it stays.
 - **Only one at a time has the mouse.** Once the user takes over, whatever the agent does there stops in the middle, and it sees nothing until they give it back. It knows that at once, so it can do something else or tell them. The server makes sure of that, not the model.
+- **On a phone, the screen gets the phone's shape.** A client says how large it wants the screen, and how finely it's drawn. Pages turn to what they show on a phone, and windows that don't fit fill it. That's for the user's turn only, and only as long as this client watches. The agent always finds the screen 1280 wide and 800 high, with every window as it was.
 - **Its commands wait too.** Otherwise one of them could see what the user types. They go on once it's the agent's turn again, and that time doesn't count for how long they may take. Only programs with a window and servers on a port don't wait, because the user may need them.
 - **That's no wall.** Commands and the browser belong to the same user, `agent`. So waiting keeps the agent from seeing a password by accident, but it doesn't stop a program that was made to steal one. Commands can also read the files of the browser, such as the cookies of pages where the user is signed in. Nobody should sign in there to what matters most, such as a bank.
 - **The agent asks for help there.** For signing in, paying, or a code, it hands the computer over and waits. To a client, that's a question to `ask_user`, with the computer in `action.computer`. What the user types goes straight into that computer, and never into the conversation.
@@ -505,7 +508,7 @@ personal/talk.rs            wakes that one up when the work is done, or needs th
 | `POST /v1/computers/{id}/control` | Says whose turn it is, with `{"by": "user"}` or `{"by": "agent"}`. |
 | `POST /v1/computers/{id}/actions` | Does something there in the user's turn. The `actions` are those of OpenAI's own tool for computers. Text can be in any language. |
 | `GET /v1/computers/{id}/picture` | What's on the screen, as a PNG. |
-| `GET /v1/computers/{id}/screen` | The screen, live: VNC in a WebSocket, which clients such as noVNC can show. A browser can't send headers there, so the key goes in as the subprotocol `openai-insecure-api-key.{key}`, as in OpenAI's Realtime API, and what the device signed as `starfen-dpop.{proof}`. It closes when its key is taken away. |
+| `GET /v1/computers/{id}/screen` | The screen, live: VNC in a WebSocket, which clients such as noVNC can show. A browser can't send headers there, so the key goes in as the subprotocol `openai-insecure-api-key.{key}`, as in OpenAI's Realtime API, and what the device signed as `starfen-dpop.{proof}`. It closes when its key is taken away. A text such as `{"width": 500, "height": 860, "scale": 2}` gives the screen that shape in the user's turn, for as long as this is open, or until a text that says `null`. Each side has 320 to 2048 points, and `scale` is how many pixels one has, 1 or 2. |
 | `/v1/files` | As OpenAI's, with the `purpose` `user_data`, and up to 1,000 on a page. Adds `path`, where the file is on this computer. In a message, `input_file` and `input_image` can give any file to any agent by its `file_id`. Each agent hears its whole path. A model also gets pictures themselves, and as much as Claude Code reads at a time: texts up to 50 KB, and PDFs up to 20 pages. Of anything longer, the agent reads what it needs. Working Agents use the folder of these files as their own: they read in there without asking, and change things as their permissions allow. The page lists them in Files, under Uploads. |
 | `/v1/providers` | Where its models come from. A key goes in with `POST`, and never comes out again. `DELETE` removes a place, with its key. |
 | `POST /v1/providers/chatgpt/sign-in` | Gives the address of the page where the user signs in. OpenAI then sends them back to `/auth/callback`, always on the computer with the browser. A client that opened that page can wait there itself, on a `port` of its own that it gives here. It then asks the server for the same path and query. |

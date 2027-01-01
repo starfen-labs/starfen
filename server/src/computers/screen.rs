@@ -38,6 +38,9 @@ const LONG_LINE: usize = 120;
 /// Says that text can be pasted in any language. Without it, VNC only knows Latin letters.
 const CLIPBOARD: i32 = 0xC0A1_E5CE_u32 as i32;
 
+/// Says that the screen may become larger or smaller. Without it, the connection would end then.
+const SHAPE: i32 = -308;
+
 const ENTER: u32 = 0xff0d;
 
 pub struct Screen {
@@ -50,6 +53,8 @@ pub struct Screen {
     mouse: (u16, u16),
     /// The buttons of the mouse that are down, one bit for each.
     buttons: u8,
+    /// What the screen calls itself. Without that, it always stays as large as it is.
+    id: Option<u32>,
 }
 
 /// What a hand can do. The words are the same as in OpenAI's own tool for computers, because models
@@ -182,8 +187,9 @@ impl Screen {
         // Four bytes for each pixel: blue, green, red, and nothing. Then only plain pixels.
         let mut wishes = vec![0, 0, 0, 0];
         wishes.extend([32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 16, 8, 0, 0, 0, 0]);
-        wishes.extend([2, 0, 0, 2, 0, 0, 0, 0]);
+        wishes.extend([2, 0, 0, 3, 0, 0, 0, 0]);
         wishes.extend(CLIPBOARD.to_be_bytes());
+        wishes.extend(SHAPE.to_be_bytes());
         write.write_all(&wishes).await?;
 
         let mut screen = Self {
@@ -194,6 +200,7 @@ impl Screen {
             pixels: vec![0; usize::from(width) * usize::from(height) * 3],
             mouse: (width / 2, height / 2),
             buttons: 0,
+            id: None,
         };
         screen.ask(false).await?;
         while !screen.hear().await? {}
@@ -255,6 +262,27 @@ impl Screen {
             0 => Ok(()),
             _ => self.point(0).await,
         }
+    }
+
+    /// Make it this large, if it isn't, and wait until it is.
+    pub async fn resize(&mut self, (width, height): (u16, u16)) -> Result<()> {
+        let Some(id) = self.id else {
+            return Ok(());
+        };
+        let there = async {
+            if (self.width, self.height) != (width, height) {
+                let size = [width.to_be_bytes(), height.to_be_bytes()].concat();
+                let screen = [&id.to_be_bytes()[..], &[0; 4], &size, &[0; 4]].concat();
+                let wish = [&[251, 0], &size[..], &[1, 0], &screen].concat();
+                self.write.write_all(&wish).await?;
+            }
+            while (self.width, self.height) != (width, height) {
+                self.ask(true).await?;
+                self.hear().await?;
+            }
+            Ok(())
+        };
+        timeout(PATIENCE, there).await?
     }
 
     /// Do it here, whatever place it names. For a text, that's clicked first.
@@ -422,10 +450,15 @@ impl Screen {
         match read.read_u8().await? {
             0 => {
                 read.read_u8().await?;
+                let mut is_picture = false;
                 for _ in 0..read.read_u16().await? {
-                    self.paint().await?;
+                    is_picture |= self.paint().await?;
                 }
-                return Ok(true);
+                // When all of it is asked for, it only tells how large it is, and gives it the next time.
+                if !is_picture {
+                    self.ask(true).await?;
+                }
+                return Ok(is_picture);
             }
             // Colors, which it doesn't have to know. Then a bell. Then something was copied.
             1 => {
@@ -445,15 +478,26 @@ impl Screen {
         Ok(false)
     }
 
-    /// Take in a part of the screen that's different now.
-    async fn paint(&mut self) -> Result<()> {
+    /// Take in a part of the screen that's different now. Returns `false` if it was only about how
+    /// large the screen is.
+    async fn paint(&mut self) -> Result<bool> {
         let read = &mut self.read;
         let (x, y) = (read.read_u16().await?, read.read_u16().await?);
         let (width, height) = (read.read_u16().await?, read.read_u16().await?);
-        ensure!(
-            read.read_i32().await? == 0,
-            "the screen sent no plain pixels"
-        );
+        let way = read.read_i32().await?;
+        if way == SHAPE {
+            // `x` says who wanted that, and `y` why it didn't work.
+            ensure!(x != 1 || y == 0, "the screen can't be that large");
+            let mut screens = vec![0; usize::from(read.read_u32().await?.to_be_bytes()[0]) * 16];
+            read.read_exact(&mut screens).await?;
+            self.id = screens.first_chunk().map(|id| u32::from_be_bytes(*id));
+            if (self.width, self.height) != (width, height) {
+                (self.width, self.height) = (width, height);
+                self.pixels = vec![0; usize::from(width) * usize::from(height) * 3];
+            }
+            return Ok(false);
+        }
+        ensure!(way == 0, "the screen sent no plain pixels");
         let [x, y, width, height] = [x, y, width, height].map(usize::from);
         let all = usize::from(self.width);
         ensure!(
@@ -469,7 +513,7 @@ impl Screen {
                 place.copy_from_slice(&[pixel[2], pixel[1], pixel[0]]);
             }
         }
-        Ok(())
+        Ok(true)
     }
 }
 
