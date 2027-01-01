@@ -1,0 +1,1594 @@
+/* A talk: what the user said at the right in violet glass, what the agent said at the left on a
+   sheet, and between them what it did. The same for the Personal Agent and for a piece of work. */
+@layer places {
+  @property --foot-tall {
+    syntax: "<length>";
+    inherits: false;
+    initial-value: 0px;
+  }
+
+  .talk {
+    --pad: 24px;
+    --far: 72px;
+    --near: 44px;
+    grid-area: 1 / 1;
+    min-height: 0;
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable both-edges;
+    /* The newest is at the bottom, and the page stays there while more comes. */
+    overflow-anchor: none;
+  }
+
+  /* What glides in it is no more to scroll to. To the sides the talk itself is the edge. */
+  .talk > .paper {
+    display: grid;
+    min-height: 100%;
+    overflow: visible clip;
+  }
+
+  /* A finger that moves a short talk would move the whole page, if there were nothing to scroll. */
+  @media (hover: none) and (pointer: coarse) {
+    .talk > .paper {
+      min-height: calc(100% + 1px);
+    }
+  }
+
+  .paper > .lines {
+    display: flex;
+    flex-direction: column;
+    width: min(640px + 2 * var(--pad), 100%);
+    margin-inline: auto;
+    padding: calc(var(--s4) + var(--edge-head, 0px)) var(--pad) calc(var(--foot-tall) + var(--s3));
+  }
+
+  /* In a narrow page a talk sits closer to its edges, and a bubble may be wider. */
+  @container page (width < 560px) {
+    .talk {
+      --pad: 12px;
+      --far: 40px;
+      --near: 8px;
+    }
+  }
+
+  .talk .line {
+    display: flex;
+    margin-top: 3px;
+  }
+
+  .talk .line.first {
+    margin-top: 12px;
+  }
+
+  .talk .line.mine {
+    justify-content: flex-end;
+    padding-inline-start: var(--far);
+  }
+
+  .talk .line.theirs {
+    align-items: flex-end;
+    gap: 8px;
+    padding-inline-end: var(--near);
+  }
+
+  /* The face stands beside the last of what the agent says in a row, and its room is kept above. */
+  .talk .line.theirs > .face {
+    flex: none;
+    width: 28px;
+    height: 28px;
+  }
+
+  .bubble {
+    position: relative;
+    min-width: 0;
+    max-width: 100%;
+    padding: 8.5px 14px;
+    border-radius: 19px;
+    font-size: 0.875rem;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+  }
+
+  .line.mine .bubble {
+    background: linear-gradient(rgb(255 255 255 / 0.14), transparent 60%), var(--glass-mine);
+    color: var(--on-mine);
+    white-space: pre-wrap;
+    unicode-bidi: plaintext;
+    box-shadow:
+      inset 0 1px 1px -0.5px rgb(255 255 255 / 0.62),
+      inset 0 -1px 1px -0.5px rgb(255 255 255 / 0.3),
+      inset 0 0 0 0.5px rgb(255 255 255 / 0.16),
+      inset -8px 0 12px -10px color-mix(in srgb, var(--sf-pink) 75%, transparent),
+      inset 8px 0 12px -10px color-mix(in srgb, var(--sf-glacier) 55%, transparent),
+      0 4px 12px -6px var(--shadow);
+  }
+
+  .line.mine.last .bubble {
+    border-end-end-radius: 6px;
+  }
+
+  /* The line that a search led to. The words in it stay marked until the next press. */
+  .line[data-sought] .bubble,
+  .note-words[data-sought] {
+    outline: 2px solid transparent;
+    animation: shines 2400ms ease-out backwards;
+  }
+
+  @keyframes shines {
+    0%,
+    50% {
+      outline-color: var(--sf-glacier);
+      outline-offset: 3px;
+    }
+    100% {
+      outline-color: transparent;
+      outline-offset: 3px;
+    }
+  }
+
+  ::highlight(sought) {
+    background-color: var(--sf-glacier);
+    color: var(--sf-on-aurora);
+  }
+
+  .line.theirs .bubble {
+    background: var(--sheen), var(--glass-sheet);
+    box-shadow:
+      inset 0 1px 1px -0.5px rgb(255 255 255 / 0.34),
+      inset 0 0 0 1px var(--edge),
+      0 4px 9px -6px var(--shadow);
+  }
+
+  .line.theirs.last .bubble {
+    border-end-start-radius: 6px;
+  }
+
+  /* What comes into a talk settles without a bounce. */
+  .talk .arrives {
+    animation: arrives var(--arrive-time) var(--arrive) backwards;
+  }
+
+  @keyframes arrives {
+    from {
+      opacity: 0;
+      translate: 0 10px;
+    }
+  }
+
+  /* The time stands in a talk after a pause and on a new day; a line's own shows under the pointer. */
+  .time-mark {
+    align-self: center;
+    margin: var(--s4) 0 var(--s1);
+    color: var(--text-3);
+    font-size: 0.72rem;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .time-mark b {
+    font-weight: 600;
+  }
+
+  .line .said-at {
+    align-self: center;
+    flex: none;
+    margin: 0 var(--s2);
+    color: var(--text-3);
+    font-size: 0.6875rem;
+    font-variant-numeric: tabular-nums;
+    opacity: 0;
+    transition: opacity var(--hover-time) ease-out;
+  }
+
+  @media (hover: hover) {
+    .line:hover .said-at {
+      opacity: 1;
+    }
+  }
+
+  /* What an agent thought and did on the way folds into one line, and opens under it. */
+  .fold-line {
+    display: inline-flex;
+    align-items: center;
+    align-self: flex-start;
+    gap: 6px;
+    height: calc(26px + var(--touch) / 2);
+    margin: 6px 0 2px 36px;
+    padding: 0 11px 0 8px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--sf-fg) 7%, transparent);
+    color: var(--text-2);
+    font-size: 0.75rem;
+    font-weight: 500;
+    white-space: nowrap;
+    transition: background-color var(--hover-time) ease-out;
+  }
+
+  @media (hover: hover) {
+    .fold-line:hover {
+      background: color-mix(in srgb, var(--sf-fg) 12%, transparent);
+      color: var(--text);
+    }
+  }
+
+  .fold-line svg {
+    transition: rotate var(--fold-time) var(--fold);
+  }
+
+  .fold-line[aria-expanded="true"] svg {
+    rotate: 90deg;
+  }
+
+  /* The steps of a turn hang on a thin thread, one line each. */
+  .rail {
+    position: relative;
+    display: grid;
+    margin-inline-start: 36px;
+    padding-inline-start: 18px;
+  }
+
+  .rail::before {
+    content: "";
+    position: absolute;
+    inset: 12px auto 12px 5px;
+    width: 1px;
+    background: color-mix(in srgb, var(--sf-fg) 16%, transparent);
+  }
+
+  .act {
+    position: relative;
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    min-height: 24px;
+    padding: 3px 0;
+    font-size: 0.75rem;
+    line-height: 18px;
+  }
+
+  .act::before {
+    content: "";
+    position: absolute;
+    top: 10px;
+    left: -15px;
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--sf-fg) 34%, var(--sky-base));
+  }
+
+  .act.now::before {
+    top: 9px;
+    left: -16px;
+    width: 7px;
+    height: 7px;
+    background: var(--sf-green);
+    box-shadow: 0 0 6px color-mix(in srgb, var(--sf-green) calc(80% * var(--glow)), transparent);
+  }
+
+  .act .verb {
+    flex: none;
+    font-weight: 600;
+    color: var(--text-2);
+  }
+
+  .act .about {
+    min-width: 0;
+    color: var(--text-3);
+    font-family: var(--sf-font-mono);
+    font-size: 0.72rem;
+    overflow-wrap: anywhere;
+  }
+
+  /* What it read or wrote can be looked at. */
+  .act-look {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    min-width: 0;
+    margin: -3px 0;
+    padding: 3px 0;
+    text-align: start;
+    transition: scale var(--spring-time) var(--spring);
+  }
+
+  .act-look:active {
+    scale: 0.985;
+  }
+
+  .act-look .about {
+    transition: color var(--hover-time) ease-out;
+  }
+
+  @media (hover: hover) {
+    .act-look:hover .about {
+      color: var(--sf-text-glacier);
+    }
+  }
+
+  /* Nothing comes over it on a phone, so there it says so by itself. */
+  @media (hover: none) {
+    .act-look .about {
+      text-decoration: underline;
+      text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+      text-underline-offset: 3px;
+    }
+  }
+
+  .act .ends {
+    flex: none;
+    margin-inline-start: auto;
+    padding-inline-start: var(--s2);
+    font-size: 0.72rem;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .act .failed {
+    color: var(--sf-text-ember);
+  }
+
+  .thought-words {
+    margin: 2px 0;
+    color: var(--text-3);
+    font-size: 0.78rem;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  /* The agent at work: a small piece of aurora with a rim of light that goes round it. */
+  .working {
+    --light: var(--sf-violet);
+    --beside: var(--sf-pink);
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 132px;
+    min-height: 37px;
+    padding: 0 16px 0 13px;
+    border-radius: 19px;
+    border-end-start-radius: 6px;
+    background: var(--glass-sheet);
+    box-shadow: 0 2px 14px color-mix(in srgb, var(--light) calc(28% * var(--glow)), transparent);
+    color: var(--text);
+    font-size: 0.8125rem;
+    font-weight: 500;
+    overflow: hidden;
+  }
+
+  .working > :not(.living-light) {
+    position: relative;
+    z-index: 1;
+  }
+
+  /* How far it is with what it set out to do, where it keeps a list of that. */
+  .working > .how-far {
+    position: absolute;
+    inset: auto 14px 0;
+    height: 2px;
+    border-radius: 1px;
+    background: var(--light);
+    box-shadow: 0 0 6px color-mix(in srgb, var(--light) 80%, transparent);
+    scale: max(var(--part), 0.04) 1;
+    transform-origin: 0 50%;
+    transition: scale var(--glide-time) var(--glide);
+  }
+
+  .working[data-phase="reading"] {
+    --light: var(--sf-glacier);
+    --beside: var(--sf-violet);
+  }
+
+  .working[data-phase="searching"] {
+    --light: var(--sf-glacier);
+    --beside: var(--sf-pink);
+  }
+
+  .working[data-phase="writing"] {
+    --light: var(--sf-green);
+    --beside: var(--sf-glacier);
+    --pace: 1.25;
+  }
+
+  .working[data-phase="running"] {
+    --light: var(--sf-green);
+    --beside: var(--sf-violet);
+    --pace: 1.6;
+  }
+
+  .working[data-phase="talking"] {
+    --light: var(--sf-violet);
+    --beside: var(--sf-glacier);
+    --pace: 1.1;
+  }
+
+  .working-caption {
+    margin: 5px 0 0 38px;
+    color: var(--text-3);
+    font-size: 0.6875rem;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* A line between what was and what is: where the talk began afresh, or was summed up. */
+  .between {
+    display: flex;
+    align-items: center;
+    gap: var(--s3);
+    margin: var(--s4) 0 var(--s2);
+    color: var(--text-3);
+    font-size: 0.72rem;
+  }
+
+  .between::before,
+  .between::after {
+    content: "";
+    flex: 1;
+    height: 1px;
+    background: var(--edge);
+  }
+
+  .earlier {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--s2);
+    min-height: 36px;
+    color: var(--text-3);
+    font-size: 0.75rem;
+  }
+}
+
+/* The box at the foot of a talk: a plus, the field, and the button that sends or stops. Files
+   that go with the next message wait above it. */
+@layer places {
+  .composer {
+    position: relative;
+    flex: none;
+    width: min(640px + 2 * var(--pad, 24px), 100%);
+    margin-inline: auto;
+    padding: var(--s2) var(--pad, 24px) max(var(--s3), var(--edge-bottom));
+  }
+
+  @container page (width < 560px) {
+    .composer {
+      --pad: 12px;
+    }
+  }
+
+  .composer-line {
+    display: flex;
+    align-items: flex-end;
+    gap: var(--s2);
+  }
+
+  .composer .plus {
+    --round: 20px;
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    color: var(--text-2);
+    transition: scale var(--spring-time) var(--spring);
+  }
+
+  .composer .plus svg {
+    transition: rotate var(--spring-time) var(--spring);
+  }
+
+  .composer .plus.open svg {
+    rotate: 45deg;
+  }
+
+  .composer .plus:active {
+    scale: 1.06 0.9;
+    transition-duration: 80ms;
+  }
+
+  .composer .box {
+    --round: 20px;
+    display: flex;
+    flex: 1;
+    align-items: flex-end;
+    min-width: 0;
+    min-height: 40px;
+    padding: 0 6px 0 15px;
+  }
+
+  /* From one line to six. Then it scrolls. */
+  .composer .tall-field {
+    --within: 9.5px 0;
+    --tallest: calc(6 * 21px + 19px);
+    color: var(--text);
+    line-height: 21px;
+    font-size: max(0.84375rem, calc(13.5px + var(--touch) * 5 / 16));
+  }
+
+  .send {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: calc(28px + var(--touch) / 2);
+    height: calc(28px + var(--touch) / 2);
+    margin: 0 0 calc(6px - var(--touch) / 4) 6px;
+    border-radius: 50%;
+    background: var(--sf-violet);
+    color: #fff;
+    transition:
+      scale var(--spring-time) var(--spring),
+      opacity var(--hover-time) ease-out,
+      background-color var(--hover-time) ease-out;
+  }
+
+  .send:active {
+    scale: 0.88;
+  }
+
+  .send:disabled {
+    background: color-mix(in srgb, var(--sf-fg) 14%, transparent);
+    color: var(--text-3);
+  }
+
+  .send.stop {
+    background: color-mix(in srgb, var(--sf-fg) 86%, transparent);
+    color: var(--sky-base);
+  }
+
+  .aside-line .send {
+    margin-bottom: calc(7px - var(--touch) / 4);
+  }
+
+  /* The files that wait: a small picture, or a tile and the name, each with a way to leave it out. */
+  .given {
+    display: flex;
+    gap: var(--s2);
+    margin: 0 0 var(--s2) 48px;
+    padding: 6px 2px 2px;
+    overflow-x: auto;
+    list-style: none;
+    scrollbar-width: none;
+  }
+
+  .given-chip {
+    position: relative;
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: var(--s2);
+    height: 54px;
+    max-width: 220px;
+    padding: 5px;
+    border-radius: 13px;
+    background: var(--glass-sheet);
+    box-shadow: inset 0 0 0 1px var(--edge);
+    font-size: 0.75rem;
+    animation: arrives var(--arrive-time) var(--arrive) backwards;
+  }
+
+  .given-chip img,
+  .given-chip .tile {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border-radius: 9px;
+    object-fit: cover;
+  }
+
+  .given-chip .tile {
+    background: color-mix(in srgb, var(--sf-glacier) 20%, transparent);
+    color: var(--sf-text-glacier);
+  }
+
+  .given-chip .name {
+    padding-inline-end: var(--s2);
+  }
+
+  .given-chip .turning {
+    position: absolute;
+    inset: 0;
+    margin: auto;
+  }
+
+  .given-chip.wrong {
+    box-shadow: inset 0 0 0 1px var(--sf-flare);
+  }
+
+  .given-chip .out {
+    position: absolute;
+    top: -6px;
+    right: -6px;
+    display: grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: var(--glass-solid);
+    box-shadow: inset 0 0 0 1px var(--edge);
+    color: var(--text-2);
+  }
+
+  /* The list of commands grows out of the box, upwards. */
+  .slash {
+    --round: 16px;
+    position: absolute;
+    inset: auto var(--pad, 24px) calc(100% - var(--s1)) calc(var(--pad, 24px) + 48px);
+    display: grid;
+    max-height: min(46vh, 340px);
+    padding: var(--s1);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    z-index: 5;
+    transform-origin: bottom left;
+    animation: grows var(--quick-time) var(--quick) backwards;
+  }
+
+  @keyframes grows {
+    from {
+      opacity: 0;
+      scale: 0.96;
+    }
+  }
+
+  /* A name and what it does stand on one foot, and both in the middle of a row that is taller for a finger. */
+  .slash-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-content: center;
+    align-items: baseline;
+    gap: var(--s3);
+    min-height: calc(32px + var(--touch));
+    padding: 0 10px;
+    border-radius: 10px;
+    text-align: start;
+    font-size: 0.8125rem;
+  }
+
+  .slash-row[aria-selected="true"] {
+    background: var(--chosen);
+  }
+
+  .slash-row .name {
+    font-weight: 600;
+  }
+
+  .slash-row svg {
+    align-self: center;
+    color: var(--text-2);
+  }
+
+  .slash-row .name i {
+    color: var(--text-3);
+    font-style: normal;
+    font-weight: 400;
+  }
+
+  .slash-row .about {
+    color: var(--text-2);
+    font-size: 0.75rem;
+  }
+
+  .slash-none {
+    padding: var(--s3);
+    color: var(--text-2);
+    font-size: 0.78rem;
+  }
+
+  .slash-keys {
+    display: flex;
+    gap: var(--s4);
+    padding: var(--s2) 10px var(--s1);
+    color: var(--text-3);
+    font-size: 0.6875rem;
+  }
+
+  .slash-keys kbd {
+    font-family: var(--sf-font-rounded);
+    font-weight: 600;
+  }
+
+  @media (hover: none) and (pointer: coarse) {
+    .slash-keys {
+      display: none;
+    }
+  }
+}
+
+/* The place of a talk: the lines scroll, and the box stays at the foot. */
+@layer places {
+  .talk-place {
+    position: relative;
+    display: grid;
+    flex: 1;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+    min-width: 0;
+    min-height: 0;
+  }
+
+  /* While a file is held over the talk, its edge lights up, and a plate says what will come of it. */
+  .talk-place[data-over="true"]::after {
+    position: absolute;
+    inset: calc(4px + var(--edge-head, 0px)) 8px 8px;
+    border-radius: 20px;
+    box-shadow:
+      inset 0 0 0 2px var(--glacier),
+      inset 0 0 70px -24px var(--glacier);
+    content: "";
+    pointer-events: none;
+  }
+
+  .takes-files {
+    --round: 999px;
+    position: absolute;
+    inset: auto 0 calc(var(--s12) * 2);
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: max-content;
+    margin-inline: auto;
+    padding: 10px 18px;
+    font-size: 0.8125rem;
+    opacity: 0;
+    translate: 0 14px;
+    pointer-events: none;
+    transition:
+      opacity var(--hover-time) ease-out,
+      translate var(--spring-time) var(--spring);
+  }
+
+  .takes-files svg {
+    color: var(--sf-text-glacier);
+  }
+
+  .talk-place[data-over="true"] .takes-files {
+    opacity: 1;
+    translate: 0 0;
+  }
+
+  .talk:focus {
+    outline: none;
+  }
+
+  /* What is said begins at the foot of an empty page, as in any talk. */
+  .talk .spring {
+    flex: 1;
+  }
+
+  .talk-top {
+    display: grid;
+    justify-items: center;
+  }
+
+  .talk-wrong {
+    display: grid;
+    gap: var(--s1);
+    justify-items: center;
+    margin: var(--s8) 0;
+    color: var(--text-2);
+    font-size: 0.845rem;
+    text-align: center;
+  }
+
+  .mine-parts {
+    display: grid;
+    justify-items: end;
+    gap: 4px;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .line.mine.waits .bubble {
+    opacity: 0.6;
+  }
+
+  .said-note {
+    color: var(--text-3);
+    font-size: 0.6875rem;
+  }
+
+  /* An answer is as wide as its widest part, and code or a table in it may scroll. */
+  .line.theirs .bubble {
+    min-width: 0;
+  }
+
+  .line.theirs .bubble .md > :first-child {
+    margin-top: 0;
+  }
+
+  .line.theirs .bubble .md > :last-child {
+    margin-bottom: 0;
+  }
+
+  .line-tools {
+    display: flex;
+    align-items: center;
+    align-self: center;
+    flex: none;
+    gap: 2px;
+    margin-inline-start: 2px;
+    opacity: 0;
+    transition: opacity var(--hover-time) ease-out;
+  }
+
+  .line:focus-within .line-tools {
+    opacity: 1;
+  }
+
+  @media (hover: hover) {
+    .line:hover .line-tools {
+      opacity: 1;
+    }
+  }
+
+  .line-tools button {
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    border-radius: 8px;
+    color: var(--text-3);
+  }
+
+  @media (hover: hover) {
+    .line-tools button:hover {
+      background: var(--hovered);
+      color: var(--text);
+    }
+  }
+
+  .line-tools .said-at {
+    margin: 0 var(--s1);
+    opacity: 1;
+  }
+
+  /* Where a finger does the pointing, a tap on a line opens these under it. */
+  .talk .line[data-told] {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: end;
+  }
+
+  .talk .line.mine[data-told] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .line[data-told] > :is(.bubble, .mine-parts) {
+    justify-self: start;
+  }
+
+  .line.mine[data-told] > .mine-parts {
+    justify-self: end;
+  }
+
+  .line[data-told] > :is(.line-tools, .said-at) {
+    grid-column: 2;
+    place-self: start;
+    height: 0;
+    margin: 0;
+    overflow: clip;
+    visibility: hidden;
+    opacity: 0;
+    transition:
+      height var(--quick-time) var(--quick),
+      opacity 120ms ease-out,
+      visibility 0s var(--quick-time);
+  }
+
+  .line.mine[data-told] > .said-at {
+    grid-column: 1;
+    order: 1;
+    place-self: start end;
+    margin-inline-end: var(--s2);
+  }
+
+  .line[data-told="true"] > :is(.line-tools, .said-at) {
+    height: 38px;
+    visibility: inherit;
+    opacity: 1;
+    transition:
+      height var(--quick-time) var(--quick),
+      opacity 240ms ease-out,
+      visibility 0s;
+  }
+
+  .line.mine[data-told="true"] > .said-at {
+    height: 20px;
+  }
+
+  .line[data-told] .line-tools button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    width: auto;
+    height: 38px;
+    padding: 0 10px;
+    color: var(--text-2);
+    font-size: 0.8125rem;
+  }
+
+  .line[data-told] .line-tools button:first-child {
+    margin-inline-start: -4px;
+  }
+
+  /* What went with a message: pictures without a frame, and files as small plates. */
+  .sent-files {
+    display: grid;
+    justify-items: end;
+    gap: 4px;
+    max-width: 100%;
+  }
+
+  .sent-pictures {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 4px;
+  }
+
+  .sent-picture {
+    height: 132px;
+    min-width: 88px;
+    border-radius: 16px;
+    background: var(--well);
+    overflow: hidden;
+  }
+
+  .sent-picture.alone {
+    height: auto;
+    min-height: 88px;
+    max-width: min(300px, 100%);
+  }
+
+  .sent-picture img {
+    display: block;
+    height: 100%;
+    max-width: 100%;
+    object-fit: cover;
+  }
+
+  .sent-picture.alone img {
+    height: auto;
+    max-height: 300px;
+  }
+
+  .sent-file {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--s2);
+    max-width: 100%;
+    height: 44px;
+    padding: 0 14px 0 12px;
+    border-radius: 13px;
+    background: var(--glass-sheet);
+    box-shadow: inset 0 0 0 1px var(--edge);
+    font-size: 0.8125rem;
+    font-weight: 500;
+  }
+
+  .sent-file svg {
+    color: var(--sf-text-glacier);
+  }
+
+  /* What came of a turn: each file as it looks, and its name. */
+  .made {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-inline-start: 36px;
+    padding: 6px 0 4px;
+  }
+
+  .made-file {
+    position: relative;
+    display: grid;
+    gap: 5px;
+    width: min(130px, (100% - 20px) / 3);
+  }
+
+  /* Four of them stand two by two where they don't fit in a row. */
+  @container page (width < 640px) {
+    .made-file:nth-child(n + 4),
+    .made-file:has(~ :nth-child(4)) {
+      width: calc((100% - 10px) / 2);
+    }
+  }
+
+  .made-file > button {
+    min-width: 0;
+    color: var(--text-2);
+    font-size: 0.72rem;
+    font-weight: 500;
+    text-align: start;
+    transition: color var(--hover-time) ease-out;
+  }
+
+  /* The look of a file can hold anything, so it lies beside the button and not in it. A press on it counts too. */
+  .made-file > button::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 14px;
+  }
+
+  .made-file > button:focus-visible {
+    outline: none;
+  }
+
+  .made-file > button:focus-visible::after {
+    outline: 2px solid var(--sf-glacier);
+    outline-offset: 3px;
+  }
+
+  .made-look {
+    position: relative;
+    display: grid;
+    place-items: center;
+    height: 90px;
+    border-radius: 14px;
+    background: var(--well);
+    color: var(--text-3);
+    overflow: hidden;
+    transition: scale var(--spring-time) var(--spring);
+  }
+
+  .made-look::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    box-shadow: inset 0 0 0 1px var(--edge);
+    pointer-events: none;
+  }
+
+  @media (hover: hover) {
+    .made-file:hover > button {
+      color: var(--sf-fg);
+    }
+
+    .made-file:hover .made-look {
+      scale: 1.02;
+    }
+  }
+
+  .made-file:active .made-look {
+    scale: 0.97;
+  }
+
+  .made-look > :is(img, video) {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    animation: dims 220ms ease-out backwards;
+  }
+
+  .made-look.more {
+    font-size: 1.05rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .made-play {
+    position: absolute;
+    padding: 6px;
+    border-radius: 50%;
+    background: rgb(5 7 15 / 0.55);
+    color: white;
+  }
+
+  /* A page and what is written show how they begin, laid out as when they are read, only smaller. */
+  .made-look > iframe {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 800%;
+    height: 800%;
+    border: 0;
+    background: white;
+    transform: scale(0.125);
+    transform-origin: 0 0;
+    pointer-events: none;
+  }
+
+  .made-paper {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 250%;
+    height: 250%;
+    padding: 16px 18px;
+    color: var(--sf-fg);
+    font-size: 0.875rem;
+    font-weight: 400;
+    transform: scale(0.4);
+    transform-origin: 0 0;
+    overflow: hidden;
+    pointer-events: none;
+  }
+
+  .made-paper td {
+    padding: 4px 14px 4px 0;
+    white-space: nowrap;
+  }
+
+  .made-paper tr:first-child {
+    font-weight: 600;
+  }
+
+  /* A picture that is all that came of it shows itself larger, in its own shape. */
+  .made.alone .made-file {
+    width: fit-content;
+    max-width: min(300px, 100%);
+  }
+
+  .made.alone .made-look {
+    min-width: 130px;
+    height: auto;
+    min-height: 90px;
+  }
+
+  .made.alone .made-look > img {
+    height: auto;
+    max-height: 300px;
+  }
+
+  /* A fold and what opens under it. */
+  .turn-fold {
+    display: grid;
+    justify-items: start;
+  }
+
+  .turn-fold > .folds {
+    width: 100%;
+  }
+
+  .fold-line .failed {
+    color: var(--word-ember);
+  }
+
+  .note-words {
+    margin: 4px 0;
+    border-radius: 8px;
+    color: var(--text-2);
+    font-size: 0.8125rem;
+    line-height: 1.5;
+  }
+
+  .act.writes {
+    flex-wrap: wrap;
+  }
+
+  .act-lines {
+    flex: 0 0 100%;
+    margin: 2px 0 0;
+    padding: 6px 10px;
+    border-radius: 9px;
+    background: var(--well);
+    color: var(--text-2);
+    font-family: var(--sf-font-mono);
+    font-size: 0.7rem;
+    line-height: 1.45;
+    overflow: hidden;
+    white-space: pre;
+  }
+
+  .working-part {
+    min-width: 0;
+  }
+
+  .working-part .working-caption {
+    display: flex;
+    gap: var(--s2);
+    margin: 5px 0 0 4px;
+  }
+
+  /* Where older words were summed up: a line that opens to say how. */
+  .summed {
+    display: grid;
+  }
+
+  button.between {
+    width: 100%;
+  }
+
+  .summed-words {
+    justify-self: center;
+    max-width: 52ch;
+    margin: 0 0 var(--s2);
+    color: var(--text-3);
+    font-size: 0.72rem;
+    line-height: 1.5;
+    text-align: center;
+  }
+
+  .summed-words.short {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+  }
+
+  /* The foot of a talk: the box, and what stands over it. */
+  /* What was said goes on under the foot, which is glass, and goes out towards the edge of the page. */
+  .talk-foot {
+    grid-area: 1 / 1;
+    align-self: end;
+    position: relative;
+    min-width: 0;
+    pointer-events: none;
+  }
+
+  .talk-foot > * {
+    pointer-events: auto;
+  }
+
+  .talk {
+    --head: max(18px, var(--edge-head, 0px) + 10px);
+    scroll-padding: var(--edge-head, 0px) 0 var(--foot-tall);
+    mask-image: linear-gradient(to top, transparent, rgb(0 0 0 / 0.5) calc(var(--foot-tall) * 0.6), #000 calc(var(--foot-tall) + var(--s2)), #000 calc(100% - var(--head)), transparent);
+  }
+
+  /* The way back to the newest, once the reader went up. */
+  .to-newest {
+    --round: 50%;
+    position: absolute;
+    right: var(--s5);
+    bottom: calc(100% + var(--s2));
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    color: var(--text-2);
+    opacity: 0;
+    scale: 0.8;
+    pointer-events: none;
+    transition:
+      opacity var(--hover-time) ease-out,
+      scale var(--spring-time) var(--spring);
+  }
+
+  .to-newest[data-shows="true"] {
+    opacity: 1;
+    scale: 1;
+    pointer-events: auto;
+  }
+}
+
+/* What an agent asks, and what was decided. A card waits in ember light until it is answered. */
+@layer places {
+  .card {
+    align-self: flex-start;
+    display: grid;
+    gap: var(--s2);
+    width: min(520px, 100%);
+    margin: var(--s2) 0 var(--s1);
+    margin-inline-start: 36px;
+    padding: var(--s4);
+    border-radius: 18px;
+    background: var(--sheen), var(--glass-sheet);
+    box-shadow:
+      inset 0 0 0 1px var(--edge),
+      0 8px 22px -14px var(--shadow);
+  }
+
+  @container page (width < 560px) {
+    .card {
+      margin-inline-start: 0;
+    }
+  }
+
+  .card.asks {
+    box-shadow:
+      inset 0 0 0 1px color-mix(in srgb, var(--sf-ember) 42%, transparent),
+      0 0 22px -6px color-mix(in srgb, var(--sf-ember) calc(34% * var(--glow)), transparent),
+      0 8px 22px -14px var(--shadow);
+  }
+
+  /* In the talk it is a line of the agent's. */
+  .card.needs-model {
+    position: relative;
+    flex: 1;
+    margin: 0;
+  }
+
+  /* The light of something that waits, along its edge: it comes fast and goes slowly. */
+  .was-asked {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    box-shadow:
+      inset 0 0 0 1.5px var(--sf-ember),
+      inset 0 0 18px -2px color-mix(in srgb, var(--sf-ember) 55%, transparent),
+      0 0 26px -4px color-mix(in srgb, var(--sf-ember) 60%, transparent);
+    opacity: 0;
+    pointer-events: none;
+    animation: asks-again 2000ms ease-out backwards;
+  }
+
+  @keyframes asks-again {
+    0% {
+      opacity: 0;
+    }
+    8%,
+    60% {
+      opacity: 1;
+    }
+    100% {
+      opacity: 0;
+    }
+  }
+
+  /* Work for another agent: who gets it, and where it goes. */
+  .hand-head {
+    display: flex;
+    align-items: center;
+    gap: var(--s3);
+  }
+
+  .hand-where {
+    display: grid;
+    justify-items: start;
+    min-width: 0;
+    padding-top: var(--s1);
+  }
+
+  .hand-closed {
+    margin: 0;
+    padding-top: var(--s2);
+    color: var(--word-ember);
+    font-size: 0.78rem;
+  }
+
+  /* Once it was handed over, one line tells how it is going, and leads there. */
+  .handed {
+    --round: 16px;
+    align-self: flex-start;
+    display: flex;
+    align-items: center;
+    gap: var(--s3);
+    width: min(420px, 100%);
+    min-height: 52px;
+    margin: var(--s2) 0 var(--s1);
+    margin-inline-start: 36px;
+    padding: var(--s2) var(--s4) var(--s2) var(--s3);
+    animation: comes-up-a-little var(--spring-time) var(--spring) backwards;
+    text-decoration: none;
+    transition: scale var(--spring-time) var(--spring);
+  }
+
+  a.handed:active {
+    scale: 0.98;
+  }
+
+  @media (hover: hover) {
+    a.handed:hover {
+      --fill: color-mix(in srgb, var(--sf-fg) 5%, var(--glass-sheet));
+    }
+  }
+
+  @container page (width < 560px) {
+    .handed {
+      margin-inline-start: 0;
+    }
+  }
+
+  .handed-names {
+    display: grid;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .handed-names b {
+    font-size: 0.875rem;
+    font-weight: 600;
+  }
+
+  .handed-names small {
+    color: var(--text-2);
+    font-size: 0.75rem;
+  }
+
+  .handed .leads {
+    color: var(--text-3);
+  }
+
+  .handed[data-standing="waiting"] small {
+    color: var(--word-ember);
+  }
+
+  .card-title {
+    margin: 0;
+    font-size: 0.9rem;
+    font-weight: 650;
+    line-height: 1.35;
+    text-wrap: balance;
+  }
+
+  .card-facts {
+    margin: 0;
+    color: var(--text-3);
+    font-size: 0.75rem;
+  }
+
+  .card-facts.mono {
+    font-family: var(--sf-font-mono);
+    font-size: 0.7rem;
+  }
+
+  .card-reason {
+    margin: 0;
+    color: var(--text-2);
+    font-size: 0.8125rem;
+    line-height: 1.45;
+  }
+
+  .card-words {
+    padding: 10px 14px;
+    font-family: var(--sf-font);
+    font-size: 0.8125rem;
+    white-space: normal;
+  }
+
+  .card-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--s2);
+    margin-top: var(--s1);
+  }
+
+  .card-buttons > .card-facts {
+    margin-inline-end: auto;
+  }
+
+  .card-there {
+    color: var(--text-2);
+    font-size: 0.8125rem;
+  }
+
+  /* The answers to choose from: each a plate of its own, large enough for a finger. */
+  .options {
+    display: grid;
+    gap: 6px;
+  }
+
+  .option {
+    display: grid;
+    gap: 1px;
+    min-height: calc(40px + var(--touch) / 2);
+    padding: 8px 13px;
+    border-radius: 14px;
+    background: color-mix(in srgb, var(--sf-fg) 6%, transparent);
+    box-shadow: inset 0 0 0 1px var(--edge);
+    font-size: 0.8125rem;
+    text-align: start;
+    transition:
+      background-color var(--hover-time) ease-out,
+      scale var(--quick-time) var(--quick),
+      box-shadow var(--hover-time) ease-out;
+  }
+
+  @media (hover: hover) {
+    .option:hover {
+      background: color-mix(in srgb, var(--sf-fg) 11%, transparent);
+    }
+  }
+
+  .option:active {
+    scale: 0.985;
+  }
+
+  .option b {
+    font-weight: 600;
+  }
+
+  .option span {
+    color: var(--text-3);
+    font-size: 0.75rem;
+    line-height: 1.4;
+  }
+
+  .option[aria-pressed="true"] {
+    background: color-mix(in srgb, var(--sf-violet) 22%, transparent);
+    box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--sf-violet) 70%, transparent);
+  }
+
+  /* What was decided: one line where the card stood. */
+  .asked {
+    align-self: flex-start;
+    width: min(520px, 100%);
+    margin: 4px 0;
+    margin-inline-start: 36px;
+  }
+
+  @container page (width < 560px) {
+    .asked {
+      margin-inline-start: 0;
+    }
+  }
+
+  .asked-line {
+    display: flex;
+    align-items: center;
+    gap: var(--s2);
+    width: 100%;
+    min-height: calc(36px + var(--touch) / 2);
+    padding: 0 8px 0 13px;
+    border-radius: 13px;
+    background: color-mix(in srgb, var(--sf-fg) 5%, transparent);
+    color: var(--text-2);
+    font-size: 0.78rem;
+    text-align: start;
+  }
+
+  @media (hover: hover) {
+    .asked-line:not(:disabled):hover {
+      background: color-mix(in srgb, var(--sf-fg) 9%, transparent);
+    }
+  }
+
+  .asked-what {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .asked .pill.go {
+    --light: var(--sf-green);
+    --word: var(--sf-text-green);
+  }
+
+  .asked .pill.no {
+    --light: var(--sf-flare);
+    --word: var(--word-flare);
+  }
+
+  .asked .pill.mine {
+    --light: var(--sf-violet);
+    --word: var(--sf-text-violet);
+    max-width: 50%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .asked .turns {
+    flex: none;
+    color: var(--text-3);
+    transition: rotate var(--fold-time) var(--fold);
+  }
+
+  .asked[data-open="true"] .turns {
+    rotate: 180deg;
+  }
+
+  .asked-more {
+    display: grid;
+    gap: var(--s2);
+    padding: var(--s2) 13px var(--s1);
+    color: var(--text-2);
+    font-size: 0.78rem;
+  }
+
+  .asked-more p {
+    margin: 0;
+  }
+}
+
+/* What was open over the box to write in, what was given and went along with the words, and what the
+   agent was at. */
+@layer moods {
+  .leaving > .line {
+    margin: 0;
+    animation: clears 160ms ease-out forwards;
+  }
+
+  .leaving > .slash,
+  .leaving > .given-chip {
+    inset: 0;
+    height: 100%;
+    max-height: none;
+    animation: goes-out var(--quick-time) var(--quick) forwards;
+  }
+}

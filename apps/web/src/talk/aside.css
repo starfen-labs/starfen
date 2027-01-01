@@ -1,0 +1,211 @@
+/* The bubble for what is asked on the side: glass with the colours of a soap bubble at its edge. */
+@layer places {
+  .aside {
+    --round: 24px;
+    --turn: 200deg;
+    --soap: conic-gradient(from var(--turn), var(--sf-glacier), var(--sf-violet), var(--sf-pink), var(--sf-ember), var(--sf-green), var(--sf-glacier));
+    position: absolute;
+    bottom: calc(100% + 8px);
+    left: max(72px, calc(50% - 272px));
+    z-index: 15;
+    display: flex;
+    flex-direction: column;
+    width: min(460px, calc(100% - 96px));
+    transform-origin: 5% 110%;
+    animation: swells var(--spring-time) var(--spring) backwards;
+    transition:
+      opacity 130ms ease-out,
+      scale 130ms ease-out;
+  }
+
+  @container page (width < 560px) {
+    .aside {
+      left: 12px;
+      width: calc(100% - 24px);
+    }
+  }
+
+  @keyframes swells {
+    from {
+      opacity: 0;
+      scale: 0.16;
+    }
+  }
+
+  .aside[data-waits="true"] {
+    animation:
+      swells var(--spring-time) var(--spring) backwards,
+      film-turns 3.2s linear infinite;
+  }
+
+  @keyframes film-turns {
+    to {
+      --turn: 560deg;
+    }
+  }
+
+  /* It bursts: the words go first and the skin right after them, and a few drops fly off. */
+  .aside[data-bursts="true"] {
+    background-color: transparent;
+    background-image: none;
+    box-shadow: none;
+    backdrop-filter: none;
+    transition:
+      background-color 130ms ease-out,
+      box-shadow 130ms ease-out,
+      backdrop-filter 130ms ease-out;
+  }
+
+  .aside[data-bursts="true"]::before,
+  .aside[data-bursts="true"] > :not(.aside-spray) {
+    opacity: 0;
+    transition: opacity 60ms ease-out;
+  }
+
+  /* Its skin: a thin line of colours, and what falls from them into the glass. */
+  .aside-film,
+  .aside-film::after {
+    position: absolute;
+    inset: 0;
+    padding: 1.25px;
+    border-radius: inherit;
+    background: var(--soap);
+    mask:
+      linear-gradient(#000 0 0) content-box exclude,
+      linear-gradient(#000 0 0);
+    content: "";
+    opacity: 0.8;
+    pointer-events: none;
+  }
+
+  .aside-film::after {
+    padding: 7px;
+    filter: blur(6px);
+    opacity: 0.5;
+  }
+
+  .aside-hint {
+    margin: 14px 42px 0 18px;
+    color: var(--text-3);
+    font-size: 0.75rem;
+  }
+
+  .aside-asks {
+    position: relative;
+    max-height: min(320px, 44dvh);
+    padding: 14px 42px 6px 18px;
+    mask: linear-gradient(transparent, #000 12px calc(100% - 12px), transparent);
+  }
+
+  .aside-ask {
+    display: grid;
+    gap: 5px;
+    animation: arrives var(--arrive-time) var(--arrive) backwards;
+  }
+
+  .aside-ask + .aside-ask {
+    margin-top: var(--s4);
+  }
+
+  .aside-question {
+    margin: 0;
+    font-size: 0.84375rem;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+
+  .aside-ask .md {
+    font-size: 0.84375rem;
+  }
+
+  .aside-waits,
+  .aside-failed {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 7px;
+    margin: 0;
+    color: var(--text-2);
+    font-size: 0.8125rem;
+  }
+
+  .aside-line {
+    display: flex;
+    align-items: flex-end;
+    gap: 6px;
+    padding: 0 8px 0 18px;
+  }
+
+  .aside-line .tall-field {
+    --within: 11px 0;
+    --tallest: calc(5 * 21px + 22px);
+    color: var(--text);
+    line-height: 21px;
+    font-size: max(0.84375rem, calc(13.5px + var(--touch) * 5 / 16));
+  }
+
+  .aside-close {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    z-index: 2;
+  }
+
+  /* Two drops between the bubble and the box that it came out of. */
+  .aside-drops > i {
+    position: absolute;
+    bottom: -13px;
+    left: 22px;
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    background: var(--glass-solid);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sf-violet) 60%, transparent);
+  }
+
+  .aside-drops > i + i {
+    bottom: -20px;
+    left: 16px;
+    width: 5px;
+    height: 5px;
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sf-glacier) 60%, transparent);
+  }
+
+  .aside-spray > i {
+    position: absolute;
+    width: var(--drop);
+    height: var(--drop);
+    margin: calc(var(--drop) / -2);
+    border-radius: 50%;
+    background: var(--sf-violet);
+    animation: flies 420ms cubic-bezier(0.15, 0.7, 0.4, 1) forwards;
+  }
+
+  .aside-spray > i:nth-child(3n) {
+    background: var(--sf-glacier);
+  }
+
+  .aside-spray > i:nth-child(3n + 1) {
+    background: var(--sf-pink);
+  }
+
+  @keyframes flies {
+    to {
+      opacity: 0;
+      scale: 0;
+      translate: var(--dx) var(--dy);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .aside,
+    .aside[data-waits="true"] {
+      animation: none;
+    }
+
+    .aside-spray {
+      display: none;
+    }
+  }
+}
