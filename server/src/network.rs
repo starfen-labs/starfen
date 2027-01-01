@@ -415,8 +415,9 @@ impl Probe for System {
 
     fn look(&self) -> BoxFuture<'_, Option<Place>> {
         Box::pin(async {
-            let address = SocketAddrV4::new(own_address()?, self.port);
-            let network = router().await;
+            let own = own_address()?;
+            let address = SocketAddrV4::new(own, self.port);
+            let network = router(own).await;
             Some(Place { address, network })
         })
     }
@@ -433,18 +434,18 @@ fn own_address() -> Option<Ipv4Addr> {
     }
 }
 
-/// The router that leads out, by its address and the one of its network card: two networks have
-/// the same addresses often, and the same card never.
+/// The router that leads out, by its address and its card's: networks often share the first, never
+/// the second. The settings say both, as `arp` tells only Apple's programs since macOS 27.
 #[cfg(target_os = "macos")]
-async fn router() -> Option<String> {
-    let route = run("/sbin/route", &["-n", "get", "default"]).await?;
-    let gateway = gateway_said(&route)?;
-    let known = run("/usr/sbin/arp", &["-n", &gateway.to_string()]).await?;
-    Some(format!("{gateway} {}", card_said(&known)?))
+async fn router(own: Ipv4Addr) -> Option<String> {
+    let first = setting("State:/Network/Global/IPv4").await?;
+    let service = said(&first, "PrimaryService")?;
+    let service = setting(&format!("State:/Network/Service/{service}/IPv4")).await?;
+    router_said(&service, own)
 }
 
 #[cfg(target_os = "linux")]
-async fn router() -> Option<String> {
+async fn router(_own: Ipv4Addr) -> Option<String> {
     let routes = tokio::fs::read_to_string("/proc/net/route").await.ok()?;
     let gateway = gateway_listed(&routes)?;
     let known = tokio::fs::read_to_string("/proc/net/arp").await.ok()?;
@@ -452,39 +453,52 @@ async fn router() -> Option<String> {
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-async fn router() -> Option<String> {
+async fn router(_own: Ipv4Addr) -> Option<String> {
     None
 }
 
-/// What a command of the system prints, if it ends well and soon.
+/// What the system's settings hold under a name, as `scutil` prints it, if it answers soon.
 #[cfg(target_os = "macos")]
-async fn run(program: &str, words: &[&str]) -> Option<String> {
-    let mut command = tokio::process::Command::new(program);
-    command
-        .args(words)
-        .stdin(std::process::Stdio::null())
+async fn setting(name: &str) -> Option<String> {
+    use tokio::io::AsyncWriteExt;
+    let mut program = tokio::process::Command::new("/usr/sbin/scutil")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
-        .kill_on_drop(true);
-    let output = timeout(Duration::from_secs(2), command.output()).await;
-    let output = output.ok()?.ok()?;
+        .kill_on_drop(true)
+        .spawn()
+        .ok()?;
+    let mut input = program.stdin.take()?;
+    let answer = async {
+        input.write_all(format!("show {name}\n").as_bytes()).await?;
+        drop(input);
+        program.wait_with_output().await
+    };
+    let output = timeout(Duration::from_secs(2), answer).await.ok()?.ok()?;
     let printed = String::from_utf8_lossy(&output.stdout).into_owned();
     output.status.success().then_some(printed)
 }
 
-/// The router in what `route -n get default` prints on a Mac: `gateway: 192.168.1.1`.
+/// A value in what `scutil` prints: `Router : 192.168.1.1`.
 #[cfg(any(target_os = "macos", test))]
-fn gateway_said(route: &str) -> Option<Ipv4Addr> {
-    let mut lines = route.lines().map(str::trim);
-    let gateway = lines.find_map(|line| line.strip_prefix("gateway:"))?;
-    let gateway: Ipv4Addr = gateway.trim().parse().ok()?;
-    gateway.is_private().then_some(gateway)
+fn said<'a>(printed: &'a str, name: &str) -> Option<&'a str> {
+    let mut pairs = printed.lines().filter_map(|line| line.split_once(" : "));
+    pairs.find_map(|(key, value)| (key.trim() == name).then(|| value.trim()))
 }
 
-/// The card in what `arp -n` prints on a Mac: `? (192.168.1.1) at a4:5e:60:c:1:9f on en0 …`.
+/// The router of the network where this computer has the address `own`, as a Mac's settings have
+/// it. A VPN may have given that address, and then no router tells where this is.
 #[cfg(any(target_os = "macos", test))]
-fn card_said(known: &str) -> Option<String> {
-    let mut words = known.split_whitespace().skip_while(|word| *word != "at");
-    card(words.nth(1)?)
+fn router_said(service: &str, own: Ipv4Addr) -> Option<String> {
+    let (_, addresses) = service.split_once("Addresses : <array> {")?;
+    let (addresses, _) = addresses.split_once('}')?;
+    let mut addresses = addresses.lines().filter_map(|line| line.split_once(" : "));
+    let is_there = addresses.any(|(_, one)| one.trim().parse() == Ok(own));
+    let gateway: Ipv4Addr = said(service, "Router")?.parse().ok()?;
+    let seen: Ipv4Addr = said(service, "ARPResolvedIPAddress")?.parse().ok()?;
+    let card = card(said(service, "ARPResolvedHardwareAddress")?)?;
+    let is_sure = is_there && gateway.is_private() && seen == gateway;
+    is_sure.then(|| format!("{gateway} {card}"))
 }
 
 /// The router in Linux's list of routes: the line that leads everywhere. It writes an address as
@@ -799,22 +813,37 @@ mod tests {
 
     #[test]
     fn it_reads_what_the_systems_say_about_the_router() {
-        let route = "   route to: default\ndestination: default\n       mask: default\n    \
-                     gateway: 192.168.1.1\n  interface: en0\n";
-        assert_eq!(gateway_said(route), Some(Ipv4Addr::new(192, 168, 1, 1)));
-        // A way out that isn't a local network's, such as a phone company's.
-        assert_eq!(gateway_said("    gateway: 100.64.0.1\n"), None);
-        assert_eq!(
-            gateway_said("route: writing to routing socket: not in table\n"),
-            None
-        );
-        let known = "? (192.168.1.1) at a4:5e:60:c:1:9f on en0 ifscope [ethernet]\n";
-        assert_eq!(card_said(known).unwrap(), "a4:5e:60:0c:01:9f");
-        assert_eq!(
-            card_said("? (192.168.1.1) at (incomplete) on en0 ifscope [ethernet]\n"),
-            None
-        );
-        assert_eq!(card_said("192.168.1.1 (192.168.1.1) -- no entry\n"), None);
+        let service = "<dictionary> {
+  ARPResolvedHardwareAddress : a4:5e:60:c:1:9f
+  ARPResolvedIPAddress : 192.168.1.1
+  Addresses : <array> {
+    0 : 192.168.1.23
+  }
+  InterfaceName : en0
+  Router : 192.168.1.1
+}
+";
+        let own = Ipv4Addr::new(192, 168, 1, 23);
+        assert_eq!(router_said(service, own).unwrap(), HOME);
+        assert_eq!(said(service, "InterfaceName"), Some("en0"));
+        // The address is a VPN's, and this is the network below it.
+        assert_eq!(router_said(service, Ipv4Addr::new(172, 16, 0, 2)), None);
+        // Each is a way in which nothing sure is known.
+        for (known, other) in [
+            (
+                "ARPResolvedIPAddress : 192.168.1.1",
+                "ARPResolvedIPAddress : 192.168.1.2",
+            ),
+            ("a4:5e:60:c:1:9f", "<redacted>"),
+            ("a4:5e:60:c:1:9f", "0:0:0:0:0:0"),
+            ("192.168.1.1\n", "100.64.0.1\n"),
+            ("  Router :", "  Other :"),
+        ] {
+            let changed = service.replace(known, other);
+            assert_ne!(changed, service);
+            assert_eq!(router_said(&changed, own), None, "{other}");
+        }
+        assert_eq!(router_said("  No such key\n", own), None);
 
         let routes = "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\n\
                       wlan0\t0001A8C0\t00000000\t0001\t0\t0\t600\t00FFFFFF\n\
