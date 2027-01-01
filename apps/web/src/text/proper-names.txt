@@ -1,0 +1,15 @@
+# Proper names, kept on one line wherever the app writes them: one per line, as the app spells them.
+# A plural or a possessive ending is covered.
+Agent Skills
+Anthropic API
+Claude API
+Claude Code
+MIT License
+Model Context Protocol
+Open Agent Environment
+OpenAI API
+OpenAI SDK
+Personal Agent
+Responses API
+Starfen Labs
+Working Agent

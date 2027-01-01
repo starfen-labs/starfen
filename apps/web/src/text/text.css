@@ -1,0 +1,419 @@
+/* What agents write, as it is meant: its headings, lists and tables, and code in a box of its own. */
+@layer parts {
+  .md {
+    display: grid;
+    gap: 0.62em;
+    min-width: 0;
+    line-height: 1.55;
+    overflow-wrap: anywhere;
+  }
+
+  .md > *,
+  .md li > *,
+  .md blockquote > * {
+    min-width: 0;
+    margin: 0;
+  }
+
+  .md p {
+    white-space: pre-line;
+  }
+
+  /* Two halves of one line: the first gives way, and the end stays. Where even that has no room, it is cut. */
+  .gives-way {
+    display: flex;
+    min-width: 0;
+    overflow-x: clip;
+    white-space: pre;
+  }
+
+  .gives-way > :first-child {
+    min-width: 0;
+    overflow-x: clip;
+    text-overflow: ellipsis;
+  }
+
+  /* What it stands in may be as narrow as its place. */
+  :has(> .gives-way) {
+    min-width: 0;
+  }
+
+  .gives-way > :nth-child(2) {
+    flex: none;
+  }
+
+  .in-two {
+    display: grid;
+    justify-items: center;
+  }
+
+  .in-two > * {
+    max-width: 100%;
+  }
+
+  /* Each paragraph runs the way that its own letters do. */
+  .md :is(p, th, td) {
+    unicode-bidi: plaintext;
+  }
+
+  .md .md-h {
+    margin-top: 0.3em;
+    font-weight: 700;
+    letter-spacing: -0.012em;
+    line-height: 1.3;
+  }
+
+  .md > .md-h:first-child {
+    margin-top: 0;
+  }
+
+  .md .h1 {
+    font-size: 1.32em;
+  }
+
+  .md .h2 {
+    font-size: 1.18em;
+  }
+
+  .md .h3 {
+    font-size: 1.06em;
+  }
+
+  .md ul,
+  .md ol {
+    display: grid;
+    gap: 0.28em;
+    padding-inline-start: 1.4em;
+  }
+
+  .md ul {
+    list-style: disc;
+  }
+
+  .md ol {
+    list-style: decimal;
+  }
+
+  .md ul.loose,
+  .md ol.loose {
+    gap: 0.62em;
+  }
+
+  .md li > * + * {
+    margin-top: 0.3em;
+  }
+
+  .md li > .box + * {
+    margin-top: 0;
+  }
+
+  .md li::marker {
+    color: var(--text-3);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .md li.to-do {
+    position: relative;
+    list-style: none;
+  }
+
+  .md li.to-do .box {
+    position: absolute;
+    top: 0.26em;
+    left: -1.4em;
+    display: grid;
+    place-items: center;
+    width: 1em;
+    height: 1em;
+    border-radius: 0.3em;
+    box-shadow: inset 0 0 0 1.5px var(--text-3);
+  }
+
+  .md li.to-do.done .box {
+    background: var(--sf-green);
+    box-shadow: none;
+    color: var(--sf-on-aurora);
+  }
+
+  .md :not(pre) > code {
+    padding: 0.08em 0.36em;
+    border-radius: 0.42em;
+    background: color-mix(in srgb, var(--sf-fg) 10%, transparent);
+    font-family: var(--sf-font-mono);
+    font-size: 0.88em;
+    box-decoration-break: clone;
+  }
+
+  .md kbd {
+    padding: 0.04em 0.4em;
+    border-radius: 0.42em;
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sf-fg) 26%, transparent);
+    font-family: var(--sf-font-rounded);
+    font-size: 0.86em;
+  }
+
+  .md a {
+    color: var(--sf-text-glacier);
+    text-decoration: underline;
+    text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+    text-underline-offset: 2px;
+  }
+
+  .md blockquote {
+    display: grid;
+    gap: 0.5em;
+    padding-inline-start: 0.9em;
+    box-shadow: inset 2px 0 0 color-mix(in srgb, var(--sf-fg) 24%, transparent);
+    color: var(--text-2);
+  }
+
+  .md-table {
+    max-width: 100%;
+    overflow-x: auto;
+    border-radius: 10px;
+    box-shadow: inset 0 0 0 1px var(--edge);
+  }
+
+  .md-table table,
+  .shown-sheet table {
+    min-width: 100%;
+    border-collapse: collapse;
+    font-size: 0.92em;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .md-table th,
+  .md-table td,
+  .shown-sheet th,
+  .shown-sheet td {
+    padding: 6px 12px;
+    text-align: start;
+    vertical-align: top;
+    overflow-wrap: break-word;
+  }
+
+  .md-table th,
+  .shown-sheet th {
+    background: color-mix(in srgb, var(--sf-fg) 6%, transparent);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .md-table tbody tr,
+  .shown-sheet tbody tr {
+    box-shadow: inset 0 1px 0 var(--edge);
+  }
+
+  .md-table [data-side="center"] {
+    text-align: center;
+  }
+
+  .md-table [data-side="trailing"] {
+    text-align: end;
+  }
+
+  /* Code: a well in the page, never a dark terminal. Its head says what it is, and copies it. */
+  .code-box {
+    border-radius: 12px;
+    background: var(--well);
+    box-shadow: inset 0 0 0 1px var(--edge);
+    overflow: hidden;
+  }
+
+  .code-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--s2);
+    min-height: 30px;
+    padding: 0 5px 0 12px;
+    color: var(--text-3);
+    font-family: var(--sf-font-mono);
+    font-size: 0.6875rem;
+  }
+
+  .code-head button {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 5px;
+    height: 24px;
+    padding: 0 8px;
+    border-radius: 8px;
+    color: var(--text-2);
+    font-family: var(--sf-font);
+    transition: background-color var(--hover-time) ease-out;
+  }
+
+  @media (hover: hover) {
+    .code-head button:hover {
+      background: var(--hovered);
+      color: var(--text);
+    }
+  }
+
+  .code-lines {
+    margin: 0;
+    padding: 2px 12px 11px;
+    overflow-x: auto;
+    font-family: var(--sf-font-mono);
+    font-size: 0.78rem;
+    line-height: 1.55;
+    tab-size: 2;
+    white-space: pre;
+    scrollbar-width: thin;
+  }
+
+  .code-lines:focus-visible {
+    outline: 2px solid var(--sf-text-glacier);
+    outline-offset: -2px;
+  }
+
+  .code-lines code {
+    display: block;
+    width: max-content;
+    min-width: 100%;
+  }
+
+  .code-lines.numbered {
+    padding-inline: 0;
+    counter-reset: line;
+  }
+
+  .code-lines.numbered .l {
+    display: block;
+    padding-inline-end: var(--s4);
+  }
+
+  .code-lines.numbered .l::before {
+    display: inline-block;
+    width: 3.4em;
+    margin-inline-end: 1.1em;
+    color: var(--text-3);
+    content: counter(line);
+    counter-increment: line;
+    text-align: end;
+    user-select: none;
+  }
+
+  /* The colours of code: few, and each with a meaning. */
+  .code-lines .t-keyword,
+  .code-lines .t-tag {
+    color: var(--sf-text-violet);
+  }
+
+  .code-lines .t-text {
+    color: var(--sf-text-green);
+  }
+
+  .code-lines .t-number {
+    color: var(--sf-text-ember);
+  }
+
+  .code-lines .t-note {
+    color: var(--text-3);
+    font-style: italic;
+  }
+
+  .code-lines .t-name,
+  .code-lines .t-property {
+    color: var(--sf-text-glacier);
+  }
+
+  .code-lines .t-type,
+  .code-lines .t-variable {
+    color: var(--sf-text-pink);
+  }
+
+  .code-lines .t-sign,
+  .code-lines .t-place,
+  .code-lines .t-output {
+    color: var(--text-2);
+  }
+
+  .code-lines .t-added {
+    color: var(--sf-text-green);
+  }
+
+  .code-lines .t-removed {
+    color: var(--sf-text-flare);
+  }
+
+  .path {
+    justify-self: start;
+    max-width: 100%;
+    color: var(--sf-text-glacier);
+    font-family: var(--sf-font-mono);
+    font-size: 0.78rem;
+  }
+
+  .path span {
+    display: inline-block;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+}
+
+/* The lines of a file that changed. The numbers and the signs are drawn, so that they aren't copied along. */
+@layer parts {
+  .diff-lines {
+    padding: 8px 0;
+  }
+
+  .diff-lines .l {
+    position: relative;
+    display: block;
+    padding-inline: 5.6em var(--s4);
+  }
+
+  .diff-lines .l::before,
+  .diff-lines .l::after {
+    position: absolute;
+    top: 0;
+    color: var(--text-3);
+    user-select: none;
+  }
+
+  .diff-lines .l::before {
+    left: 0;
+    width: 3.2em;
+    content: attr(data-number);
+    text-align: end;
+  }
+
+  .diff-lines .l::after {
+    left: 4.1em;
+    font-weight: 700;
+  }
+
+  .diff-lines .added {
+    background: color-mix(in srgb, var(--green) 13%, transparent);
+  }
+
+  .diff-lines .added::after {
+    color: var(--sf-text-green);
+    content: "+";
+  }
+
+  .diff-lines .removed {
+    background: color-mix(in srgb, var(--flare) 13%, transparent);
+  }
+
+  .diff-lines .removed::after {
+    color: var(--sf-text-flare);
+    content: "−";
+  }
+
+  /* Lines that nobody changed lie between the two: a little room says so. */
+  .diff-lines .l[data-apart] {
+    margin-top: 9px;
+    box-shadow: 0 -5px 0 -4px var(--edge);
+  }
+
+  .diff-note {
+    margin: 0;
+    padding: 10px 14px 12px;
+    color: var(--text-3);
+    font-size: 0.72rem;
+  }
+}
