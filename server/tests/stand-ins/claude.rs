@@ -356,7 +356,12 @@ impl Claude {
     }
 
     fn compact(&self) {
-        self.write(r#"{"type":"system","subtype":"status","status":"compacting","uuid":"c1"}"#);
+        // The real one says so every few seconds, with another ID each time.
+        for id in ["c1", "c1-again"] {
+            self.write(&format!(
+                r#"{{"type":"system","subtype":"status","status":"compacting","uuid":"{id}"}}"#
+            ));
+        }
         self.write(
             r#"{"type":"system","subtype":"status","status":null,"compact_result":"success","uuid":"c2"}"#,
         );

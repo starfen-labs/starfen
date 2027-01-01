@@ -88,7 +88,7 @@ Description=The screen
 [Service]
 User=agent
 RuntimeDirectory=screen
-ExecStart=/usr/bin/Xtigervnc :1 -rfbport -1 -rfbunixpath /run/screen/vnc.sock -rfbunixmode 0666 -SecurityTypes None -AlwaysShared -AcceptSetDesktopSize=0 -geometry 1280x800 -depth 24 -s 0 -dpms -desktop Computer
+ExecStart=/usr/bin/Xtigervnc :1 -rfbport -1 -rfbunixpath /run/screen/vnc.sock -rfbunixmode 0666 -SecurityTypes None -AlwaysShared -geometry 1280x800 -depth 24 -s 0 -dpms -desktop Computer
 Restart=always
 [Install]
 WantedBy=multi-user.target

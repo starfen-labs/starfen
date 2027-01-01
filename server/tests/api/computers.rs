@@ -3,6 +3,7 @@
 use std::{fs, time::Duration};
 
 use axum::http::StatusCode;
+use base64::{Engine, prelude::BASE64_STANDARD as BASE64};
 use scenarios::scenario;
 use serde_json::{Value, json};
 use tokio::time::sleep;
@@ -10,7 +11,7 @@ use tokio::time::sleep;
 use super::{
     openai::{OpenAi, calls, says},
     personal::{ready, say},
-    screen::Screen,
+    screen::{Screen, Viewer},
     server::{Events, Server, filled, id, read},
 };
 
@@ -280,6 +281,60 @@ async fn only_one_at_a_time_uses_the_mouse() {
     say(&server, "Thanks.").await;
     let asked = openai.asked().pop().unwrap().to_string();
     assert!(!asked.contains("data:image") && asked.contains("There was a picture"));
+}
+
+#[tokio::test]
+async fn the_screen_has_the_shape_of_a_phone_only_while_its_the_users_turn() {
+    let (openai, server, screen, path) = with_computer().await;
+    let did = async |wanted: &[&str]| {
+        let mut all = Vec::new();
+        for _ in 0..200 {
+            all.extend(screen.did());
+            if all.len() >= wanted.len() {
+                break;
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(all, wanted);
+    };
+    let mut phone = Viewer::of(&server, &path).await;
+    phone.shape(500, 820).await;
+    sleep(Duration::from_millis(100)).await;
+    did(&[]).await;
+    give(&server, &path, "user").await;
+    did(&["1000 by 1640"]).await;
+    phone.shape(500, 840).await;
+    did(&["1000 by 1680"]).await;
+    let told = || fs::read_to_string(server.dir.path().join("computers/lima/told")).unwrap();
+    assert!(told().ends_with("drawn 2\n"), "{}", told());
+
+    // The agent sees it as it always was, also right after that.
+    openai.answers([vec![calls("computer", "look", json!({}))]]);
+    give(&server, &path, "agent").await;
+    say(&server, &scenario()["chat.book"]).await;
+    did(&["1280 by 800"]).await;
+    assert!(told().ends_with("drawn 1\n"), "{}", told());
+    let seen = last_result(&openai).to_string();
+    let picture = seen.split("base64,").nth(1).unwrap();
+    let head = BASE64.decode(&picture[..32]).unwrap();
+    assert_eq!(head[16..24], [0, 0, 5, 0, 0, 0, 3, 32]);
+
+    // What a phone asked for counts again in the next turn, until it wants nothing more, or another
+    // one does.
+    give(&server, &path, "user").await;
+    did(&["1000 by 1680"]).await;
+    phone.say(0x81, b"null").await;
+    did(&["1280 by 800"]).await;
+    phone.shape(500, 860).await;
+    did(&["1000 by 1720"]).await;
+    let mut other = Viewer::of(&server, &path).await;
+    other.shape(700, 900).await;
+    did(&["1400 by 1800"]).await;
+    drop(phone);
+    sleep(Duration::from_millis(100)).await;
+    did(&[]).await;
+    drop(other);
+    did(&["1280 by 800"]).await;
 }
 
 #[tokio::test]

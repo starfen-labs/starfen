@@ -64,6 +64,23 @@ fn in_trash(server: &Server) -> PathBuf {
 }
 
 #[tokio::test]
+async fn the_one_that_was_used_last_comes_first() {
+    let server = Server::start();
+    let (first, second) = (work(&server).await, work(&server).await);
+    let server = a_day_later(server).await;
+    let listed = || async {
+        let (_, all) = server.get("/v1/workspaces").await;
+        let ids = all["data"].as_array().unwrap().iter();
+        ids.map(|one| id(one).to_owned()).collect::<Vec<_>>()
+    };
+    age(&server.folder(&first), 2);
+    age(&server.folder(&second), 9);
+    assert_eq!(listed().await, [id(&first), id(&second)]);
+    age(&server.folder(&first), 20);
+    assert_eq!(listed().await, [id(&second), id(&first)]);
+}
+
+#[tokio::test]
 async fn one_that_nobody_used_for_a_while_goes_and_comes_back() {
     let server = Server::start();
     let conversation = work(&server).await;

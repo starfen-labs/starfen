@@ -783,7 +783,7 @@ impl Turn {
                     "id": id,
                     "type": "function_call",
                     "status": "completed",
-                    "call_id": item["call_id"],
+                    "call_id": self.named(&item["call_id"])?,
                     "namespace": item["namespace"],
                     "name": item["name"],
                     "arguments": item["arguments"],
@@ -794,6 +794,24 @@ impl Turn {
             _ => {}
         }
         Ok(None)
+    }
+
+    /// What a call goes by. Some models count from one again after a while, and what came of a call
+    /// is found by its `call_id`: one that was there before gets another.
+    fn named(&self, call: &Value) -> Result<Value, Trouble> {
+        let id = call.as_str().unwrap_or_default();
+        let is_here = || lock(&self.items).iter().any(|item| item["call_id"] == id);
+        let store = &self.agent.store;
+        let is_new = !id.is_empty()
+            && !is_here()
+            && store
+                .about_calls(&self.conversation, &[id], 0..0)
+                .map_err(broken)?
+                .is_empty();
+        Ok(match is_new {
+            true => json!(id),
+            false => json!(new_id("call")),
+        })
     }
 
     /// A call the way clients see it, once all of it is there.

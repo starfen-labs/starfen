@@ -13,6 +13,7 @@ mod parts;
 mod room;
 pub mod screen;
 mod settings;
+mod shape;
 
 use std::{
     fs,
@@ -57,6 +58,8 @@ use room::leave_out;
 use screen::{Act, Screen};
 pub use settings::Settings;
 use settings::{Host, Size};
+pub use shape::Shape;
+use shape::Shaped;
 
 /// Nobody uses it for this many minutes, so it's switched off. All that's in it stays.
 const IDLE: i64 = 30;
@@ -135,6 +138,8 @@ pub struct Computer {
     begun: Notify,
     /// What agents were told about its screen.
     parts: Mutex<Parts>,
+    /// How its screen is, if not as agents know it.
+    shape: Turnstile<Option<Shaped>>,
     /// What's happening with it.
     work: Mutex<Option<JoinHandle<()>>>,
 }
@@ -581,6 +586,8 @@ impl Computers {
             lima.stop(id).await?;
         }
         lock(&computer.parts).forget();
+        // Nobody knows what happened to one that's still on from the last time.
+        *computer.shape.lock().await = (state == Some(State::Running)).then(Shaped::default);
         let about = computer.about();
         // The user brought their own image, so nobody prepared it yet.
         let is_new = !about.is_set_up;
@@ -763,6 +770,9 @@ impl Computers {
     ) -> Result<Option<T>> {
         computer.check(true)?;
         let mut hand = computer.hand.subscribe();
+        if by == Hand::Agent && computer.hand() == by {
+            self.unshape(computer, None).await;
+        }
         let mut screen = Screen::open(&self.lima()?.screen(&computer.id)).await?;
         let done = tokio::select! {
             biased;
@@ -865,6 +875,7 @@ impl Computer {
             held: watch::Sender::default(),
             begun: Notify::new(),
             parts: Mutex::default(),
+            shape: Turnstile::default(),
             work: Mutex::default(),
         }
     }

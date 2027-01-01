@@ -331,10 +331,11 @@ async fn compacting_is_shown() {
     let server = Server::start();
     let events = server.ask_and_follow("compact", json!({})).await;
     let events = events.rest().await;
-    let added = events
+    let mut added = events
         .iter()
-        .find(|event| event["type"] == "response.output_item.added");
-    assert_eq!(added.unwrap()["item"]["status"], "in_progress");
+        .filter(|event| event["type"] == "response.output_item.added");
+    assert_eq!(added.next().unwrap()["item"]["status"], "in_progress");
+    assert!(added.next().is_none(), "It sums up once.");
     let response = &events.last().unwrap()["response"];
     let item = &response["output"][0];
     assert_eq!(
