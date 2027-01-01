@@ -762,7 +762,7 @@ struct Composer<Mark: View, Tail: View>: View {
     @Environment(\.theme) private var theme
     @Environment(\.isPicture) private var isPicture
     @Environment(\.pagePlace) private var around
-    @FocusState private var isFocused: Bool
+    @State private var isFocused = false
     /// Whether the list is open by its button, with all there is.
     @State private var showsAll = false
     /// Whether the list was closed by hand for what is written now.
@@ -775,8 +775,6 @@ struct Composer<Mark: View, Tail: View>: View {
     @State private var opened = 0
     /// Whether the box had the keys when a panel came to lie over it, to give them back after.
     @State private var hadKeys = false
-    /// Where the caret stood then.
-    @State private var caret: NSRange?
 
     /// Whether something lies over this box. Then the keys are for that, and Escape takes it away.
     private var isCovered: Bool { model.isCovered(focusKey) }
@@ -840,14 +838,13 @@ struct Composer<Mark: View, Tail: View>: View {
             // What is typed under a panel would be written, and sent, without being seen.
             if covered {
                 hadKeys = isFocused
-                caret = isFocused ? FieldDrops.editor(of: text)?.selectedRange() : nil
                 isFocused = false
             } else if hadKeys {
                 isFocused = true
             }
         }, comes: {
             // Whoever comes to a talk can say something at once, unless they type elsewhere.
-            if model.focus == focusKey { takeFocus() } else if isCovered { hadKeys = true } else if !isPicture, model.boxInSight == focusKey, AppDelegate.nobodyTypes { await $isFocused.take() }
+            if model.focus == focusKey { takeFocus() } else if isCovered { hadKeys = true } else if !isPicture, model.boxInSight == focusKey, AppDelegate.nobodyTypes { isFocused = true }
         }))
         .onAppear(perform: takeFocus)
     }
@@ -886,13 +883,6 @@ struct Composer<Mark: View, Tail: View>: View {
         .animation(Motion.quick, value: files.map(\.id))
         .onChange(of: isFocused, initial: true) { _, has in
             if has { model.typingIn = focusKey } else { leaves() }
-            // The editor is there a moment after the field has the keys.
-            guard has else { return }
-            Task {
-                FieldDrops.teachTheOneInUse()
-                FieldDrops.putCaret(in: text, at: caret)
-                caret = nil
-            }
         }
         .onDisappear(perform: leaves)
     }
@@ -902,15 +892,7 @@ struct Composer<Mark: View, Tail: View>: View {
 
     private var line: some View {
         HStack(alignment: .bottom, spacing: 6) {
-            HintField(prompt, text: $text, axis: .vertical)
-                .font(.ui(13.5))
-                .lineLimit(1...6)
-                .focused($isFocused)
-                .onReturn(submit)
-                .onKeyPress(.upArrow) { move(-1) }
-                .onKeyPress(.downArrow) { move(1) }
-                .onKeyPress(.tab) { fill() }
-                .onKeyPress(.escape) { escape() }
+            LinesField(hint: prompt, text: $text, isFocused: $isFocused, most: 6, box: focusKey, onReturn: submit, onKey: use)
                 .padding(.vertical, 11)
                 .growsUp()
             tail.padding(.bottom, 7)
@@ -945,49 +927,59 @@ struct Composer<Mark: View, Tail: View>: View {
     private func takeFocus() {
         guard model.focus == focusKey, isHere(), !around.isBehind else { return }
         model.focus = nil
-        // The box can count as the one with the keys though its window gave them to nobody. Then it has to ask anew.
-        if isFocused, AppDelegate.nobodyTypes { isFocused = false }
-        Task { await $isFocused.take() }
+        isFocused = true
     }
 
-    private func move(_ by: Int) -> KeyPress.Result {
-        guard isOpen, !isCovered, !FieldDrops.isComposing else { return .ignored }
+    /// The keys that are for the list, or for the agent, before they are for the words.
+    private func use(_ key: LinesField.Key) -> Bool {
+        switch key {
+        case .up: move(-1)
+        case .down: move(1)
+        case .tab: fill()
+        case .escape: escape()
+        case .commandReturn: false
+        }
+    }
+
+    private func move(_ by: Int) -> Bool {
+        guard isOpen, !isCovered else { return false }
         let count = offers.count
-        guard count > 0 else { return .handled }
+        guard count > 0 else { return true }
         pick((min(picked, count - 1) + by + count) % count)
-        return .handled
+        return true
     }
 
     private func pick(_ index: Int) { (picked, opened) = (index, index) }
 
     /// Tab writes the chosen command into the field, for more to come after it.
-    private func fill() -> KeyPress.Result {
-        guard isOpen, !isCovered, !FieldDrops.isComposing, let offer = offers[safe: min(picked, offers.count - 1)] else { return .ignored }
-        guard case .command(let command) = offer.kind else { return .ignored }
+    private func fill() -> Bool {
+        guard isOpen, !isCovered, let offer = offers[safe: min(picked, offers.count - 1)] else { return false }
+        guard case .command(let command) = offer.kind else { return false }
         showsAll = false
         text = "/\(command.name) "
-        return .handled
+        return true
     }
 
     /// Escape closes the list, and then the bubble with what is on the side. Without either, it stops the agent.
-    private func escape() -> KeyPress.Result {
-        guard !isCovered, !FieldDrops.isComposing else { return .ignored }
+    private func escape() -> Bool {
+        guard !isCovered else { return false }
         if isOpen {
             showsAll = false
             isDismissed = true
-            return .handled
+            return true
         }
         if model.asides[focusKey] != nil {
             model.closeAside(in: focusKey)
-            return .handled
+            return true
         }
-        guard isWorking else { return .ignored }
+        guard isWorking else { return false }
         stop()
-        return .handled
+        return true
     }
 
     private func submit() {
         guard !isCovered else { return }
+        LinesView.settle()
         if isOpen, let offer = offers[safe: min(picked, offers.count - 1)] {
             choose(offer)
             return

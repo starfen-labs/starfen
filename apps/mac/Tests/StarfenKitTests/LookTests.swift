@@ -45,6 +45,9 @@ import StarfenKit
         ("<rect width=\"9\" height=\"9\"><set attributeName=\"xlink:href\" to=\"javascript:alert(1)\"/></rect>", "set", "javascript"),
         ("<rect width=\"9\" height=\"9\"><animate attributeName=\"fill\" values=\"red;url( 'javascript:alert(1)' )\"/></rect>", "values", "javascript"),
         ("<style>@import url(https://evil.example/a.css); circle { fill: red }</style>", "", "evil"),
+        // What is left around something that went spells nothing new.
+        ("<style>circle { fill: urldata:(//evil.example/a.png) }</style>", "", "url("),
+        ("<style>@im@import;port \"//evil.example/a.css\";</style>", "", "@import"),
         // An escape that would spell `url` is no escape any more, and what it named is no address.
         ("<style>circle { background: u\\72l(https://evil.example/a.png) }</style>", "", "\\"),
         ("<style>circle { background: u\\72l(https://evil.example/a.png) }</style>", "", "://"),

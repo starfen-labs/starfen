@@ -203,6 +203,12 @@ public enum Standing: Sendable, Hashable {
         case .off, .address, .settingUp: false
         }
     }
+
+    /// The whole address, as a browser takes it. The one through Tailscale is shown without its beginning, which is always HTTPS.
+    public var link: String? {
+        guard case .address(let address) = self else { return nil }
+        return address.contains("://") ? address : "https://\(address)"
+    }
 }
 
 extension Tailscale {

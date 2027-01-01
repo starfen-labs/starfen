@@ -29,7 +29,7 @@ struct AsideBubble: View {
     let aside: Aside
     @Environment(AppModel.self) private var model
     @Environment(\.theme) private var theme
-    @FocusState private var isFocused: Bool
+    @State private var isFocused = false
     /// How tall the part over the field is by now, and the field itself. The bubble grows with them, and everything in it goes along.
     @State private var top: CGFloat = 30
     @State private var low: CGFloat?
@@ -118,16 +118,11 @@ struct AsideBubble: View {
 
     private var line: some View {
         HStack(alignment: .bottom, spacing: 6) {
-            HintField(hint, text: draft, axis: .vertical)
-                .font(.ui(13.5))
-                .lineLimit(1...5)
-                .focused($isFocused)
-                .onReturn(ask)
-                .onKeyPress(.escape) {
-                    guard !model.isCovered(box), !FieldDrops.isComposing else { return .ignored }
-                    close()
-                    return .handled
-                }
+            LinesField(hint: hint, text: draft, isFocused: $isFocused, most: 5, onReturn: ask) { key in
+                guard key == .escape, !model.isCovered(box) else { return false }
+                close()
+                return true
+            }
                 .padding(.vertical, 11)
                 .fixedSize(horizontal: false, vertical: true)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { new in
@@ -144,10 +139,7 @@ struct AsideBubble: View {
         .typesAnywhere()
         .animation(Motion.quick, value: question.isEmpty)
         .onChange(of: isFocused) { _, has in
-            guard has else { return }
-            model.asideComes = nil
-            // The editor is there a moment after the field has the keys.
-            Task { FieldDrops.putCaret(in: draft.wrappedValue) }
+            if has { model.asideComes = nil }
         }
     }
 
@@ -161,6 +153,7 @@ struct AsideBubble: View {
     private var work: String? { box == AppModel.fenBox ? nil : box }
 
     private func ask() {
+        LinesView.settle()
         let asked = question
         guard !asked.isEmpty, !model.isCovered(box) else { return }
         model.asides[box]?.draft = ""
@@ -175,7 +168,7 @@ struct AsideBubble: View {
     private func takeKeys() {
         guard model.focus == AppModel.asideKey(box) else { return }
         model.focus = nil
-        Task { await $isFocused.take() }
+        isFocused = true
     }
 }
 

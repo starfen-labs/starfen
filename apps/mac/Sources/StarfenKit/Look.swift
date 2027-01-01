@@ -115,7 +115,7 @@ public struct Look: Sendable, Equatable, Codable {
             ? "You have one now. `\(see)` gives it back to you, to change it."
             : "You have none yet, so your emoji stands for you. You may draw one without being asked, once, when it doesn't keep the user waiting for something else."
         let draw = """
-        Draw how you look in the Starfen app on the user's Mac: a small picture of your own, shown wherever you are in the app, in place of your emoji. It's yours to design: a creature, a face, a shape, anything that feels like you. Do it when the user asks for it or for a change. \(now)
+        Draw how you look in Starfen: a small picture of your own, shown wherever the user sees you, on all their devices, in place of your emoji. It's yours to design: a creature, a face, a shape, anything that feels like you. Do it when the user asks for it or for a change. \(now)
 
         `svg` is one whole `<svg>` with a square `viewBox` such as `0 0 100 100`, and no background, so the app's sky shows through. It's shown from 16 to 128 points wide, so make it bold, with few details, and let it fill the square. It can move, with `<animate>`, `<animateTransform>`, `<animateMotion>`, or CSS `@keyframes` in a `<style>`. It's on the screen all day, so move gently. Nothing is shown that runs or loads something: no scripts, no links, no pictures or fonts from files or addresses.
 
@@ -135,7 +135,7 @@ public struct Look: Sendable, Equatable, Codable {
         ]
         var all = [
             ClientFunction(name: set, about: draw, parameters: parameters),
-            ClientFunction(name: see, about: "See how you look in the Starfen app on the user's Mac right now: the `<svg>` that you drew with `\(set)`, or that you have none yet."),
+            ClientFunction(name: see, about: "See how you look in Starfen right now: the `<svg>` that you drew with `\(set)`, or that you have none yet."),
         ]
         if has { all.append(Feeling.function) }
         return all
@@ -301,14 +301,15 @@ public struct Look: Sendable, Equatable, Codable {
     }
 
     /// A style sheet without what reaches outside: no imports, and no address but one inside the picture.
+    /// What goes leaves a space, or what was around it could spell it again.
     static func css(_ text: String) -> String {
         var css = text.replacingOccurrences(of: "/\\*[\\s\\S]*?(\\*/|$)", with: " ", options: .regularExpression)
         // An escape can spell any of what is looked for below, and no picture needs one.
         css = css.replacingOccurrences(of: "\\", with: "")
-        css = css.replacingOccurrences(of: "@import[^;]*;?", with: "", options: [.regularExpression, .caseInsensitive])
+        css = css.replacingOccurrences(of: "@import[^;]*;?", with: " ", options: [.regularExpression, .caseInsensitive])
         css = css.replacingOccurrences(of: "url\\((?!\\s*[\"']?\\s*#)[^)]*\\)?", with: "none", options: [.regularExpression, .caseInsensitive])
-        for word in ["javascript:", "expression(", "image-set(", "://", "data:"] {
-            css = css.replacingOccurrences(of: word, with: "", options: .caseInsensitive)
+        for word in ["javascript:", "vbscript:", "expression(", "image-set(", "://", "data:"] {
+            css = css.replacingOccurrences(of: word, with: " ", options: .caseInsensitive)
         }
         return css
     }

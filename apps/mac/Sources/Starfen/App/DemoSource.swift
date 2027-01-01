@@ -580,6 +580,9 @@ final class DemoSource: Source {
             // The yes is for the network that the made-up Mac is on right now, wherever that is.
             guard let here = model.world.machine.network?.here else { break }
             model.world.machine.network = LocalNetwork(isOn: isOn, address: isOn ? here : nil, here: here)
+        case .openInBrowser:
+            // There is no server that could show the made-up day.
+            break
         case .invite(let scope, let way):
             var invitation = demo.invitation
             invitation.scope = scope

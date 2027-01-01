@@ -22,7 +22,7 @@ struct AskComposer: View {
     /// The folder that was chosen here. nil until one is, and empty for a temporary one.
     @State private var folder: String?
     @State private var isOver = false
-    @FocusState private var isFocused: Bool
+    @State private var isFocused = false
 
     private var agents: [WorkingAgent] { model.world.agents.filter(\.isOn) }
     private var targets: [AskTarget] { (offersPersonal ? [.personal] : []) + agents.map { .agent($0.id) } }
@@ -58,23 +58,18 @@ struct AskComposer: View {
                     case .agent(let id): AgentIcon(agent: id, name: model.world.agent(id)?.name ?? "", size: 32).id(id).transition(.swaps)
                     }
                 }
-                HintField(target == .personal ? "Ask \(personal.name) anything" : "What should it do?", text: $text, axis: .vertical)
-                    .font(.ui(20, .medium))
-                    .tracking(-0.3)
-                    .lineLimit(1...4)
-                    .tint(light.color)
-                    .focused($isFocused)
-                    .onReturn { send() }
-                    .onKeyPress(.tab) {
-                        guard !FieldDrops.isComposing else { return .ignored }
-                        turn()
-                        return .handled
+                LinesField(
+                    hint: target == .personal ? "Ask \(personal.name) anything" : "What should it do?", text: $text, isFocused: $isFocused,
+                    most: 4, size: 20, weight: .medium, tracking: -0.3, tint: light.color, onReturn: send
+                ) { key in
+                    switch key {
+                    case .tab: turn()
+                    case .commandReturn: sendStraight()
+                    case .escape: leave()
+                    case .up, .down: return false
                     }
-                    .onKeyPress(keys: [.return]) { press in
-                        guard press.modifiers.contains(.command) else { return .ignored }
-                        sendStraight()
-                        return .handled
-                    }
+                    return true
+                }
             }
             // Who gets it, where that begins, and what goes along: each has a line of its own.
             // The Personal Agent isn't in a folder. If it hands work on, its card asks where that goes.
@@ -159,16 +154,9 @@ struct AskComposer: View {
             take(providers)
             return true
         }
-        // Escape first puts the list of folders away, and then the whole question.
-        .onExitCommand {
-            if target != .personal, model.farFolder != nil, model.folderAsk == nil {
-                withAnimation(Motion.fold) { model.farFolder = nil }
-            } else {
-                close()
-            }
-        }
+        .onExitCommand(perform: leave)
         .onDisappear { if model.folderAsk == nil { model.farFolder = nil } }
-        .takesKeys($isFocused)
+        .onAppear { isFocused = true }
         .animation(Motion.quick, value: target)
         // Whoever is named in the sentence gets it, and that may change with each letter.
         .animation(Motion.quick, value: named?.id)
@@ -274,7 +262,17 @@ struct AskComposer: View {
         target = all[(index + 1) % all.count]
     }
 
+    /// Escape first puts the list of folders away, and then the whole question.
+    private func leave() {
+        if target != .personal, model.farFolder != nil, model.folderAsk == nil {
+            withAnimation(Motion.fold) { model.farFolder = nil }
+        } else {
+            close()
+        }
+    }
+
     private func send() {
+        LinesView.settle()
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !words.isEmpty else { return }
         switch target {

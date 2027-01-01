@@ -2156,6 +2156,11 @@ final class LiveSource: Source {
             }
         case .invite(let scope, let way):
             await invite(scope, by: way, model)
+        case .openInBrowser:
+            await attempt(model) {
+                guard let page = URL(string: try await client.linkHere()) else { return }
+                if Launch.current.probe == nil { NSWorkspace.shared.open(page) } else { print("opens \(page.path) in the browser") }
+            }
         case .cancelInvite:
             inviting?.cancel()
             if let id = model.invitation?.id { try? await client.denyPairing(id) }

@@ -29,7 +29,6 @@ private struct FieldHint: ViewModifier {
     /// The letters that an input method hasn't settled yet are in the field, but not in the text.
     @State private var hasLetters = false
     @FocusState private var isMine: Bool
-    @Environment(\.theme) private var theme
     @Environment(\.font) private var usual
     @Environment(\.multilineTextAlignment) private var lines
 
@@ -38,13 +37,7 @@ private struct FieldHint: ViewModifier {
         content
             .focused($isMine)
             .background(alignment: Alignment(horizontal: side, vertical: .firstTextBaseline)) {
-                Text(words).font(font ?? usual).foregroundStyle(color ?? theme.text3).lineLimit(1)
-                    .turns(words, .swaps, alignment: Alignment(horizontal: side, vertical: .firstTextBaseline))
-                    .animation(.easeOut(duration: 0.25), value: words)
-                    // The first letter takes its place at once.
-                    .opacity(isShown ? 1 : 0).animation(nil, value: isShown)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+                HintWords(words: words, font: font ?? usual, color: color, side: side, isShown: isShown)
             }
             .accessibilityLabel(words)
             // The editor is there a moment after the field has the keys.
@@ -53,6 +46,26 @@ private struct FieldHint: ViewModifier {
                 let has = isMine && FieldDrops.isComposing
                 if hasLetters != has { hasLetters = has }
             }
+    }
+}
+
+/// The words of a hint. Another one fades in.
+struct HintWords: View {
+    let words: String
+    let font: Font?
+    var color: Color?
+    var side = HorizontalAlignment.leading
+    let isShown: Bool
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        Text(words).font(font).foregroundStyle(color ?? theme.text3).lineLimit(1)
+            .turns(words, .swaps, alignment: Alignment(horizontal: side, vertical: .firstTextBaseline))
+            .animation(.easeOut(duration: 0.25), value: words)
+            // The first letter takes its place at once.
+            .opacity(isShown ? 1 : 0).animation(nil, value: isShown)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 
@@ -124,18 +137,18 @@ protocol TakesClicksForField: NSView {}
 /// The ground around a field. A click on it brings the caret to the letter that is nearest, and pulling selects from there.
 private struct FieldGround: NSViewRepresentable {
     final class Ground: NSView, TakesClicksForField {
-        private weak var field: NSTextField?
+        private weak var field: NSView?
         /// The letters that the button went down at.
         private var from = NSRange()
 
-        private var editor: NSTextView? { field?.currentEditor() as? NSTextView }
+        private var editor: NSTextView? { field as? LinesView ?? (field as? NSTextField)?.currentEditor() as? NSTextView }
 
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
         override func mouseDown(with event: NSEvent) {
             field = nearest
             guard let field else { return super.mouseDown(with: event) }
-            if editor == nil { window?.makeFirstResponder(field) }
+            if editor == nil || (field is LinesView && window?.firstResponder !== field) { window?.makeFirstResponder(field) }
             from = event.modifierFlags.contains(.shift) ? editor?.selectedRange() ?? NSRange() : letters(at: event)
             select(to: event)
         }
@@ -154,7 +167,7 @@ private struct FieldGround: NSViewRepresentable {
         }
 
         /// The field that lies over this ground. The nearest are looked through first, as other pages lie at the same place.
-        private var nearest: NSTextField? {
+        private var nearest: NSView? {
             let place = convert(bounds, to: nil)
             return sequence(first: self, next: \.superview).lazy.compactMap { $0.field(at: place) }.first
         }
@@ -167,8 +180,8 @@ private struct FieldGround: NSViewRepresentable {
 private extension NSView {
     /// The field to type in at a place of the window. It is looked for from the front, as a long talk lies behind its box, and
     /// in a loop: `first` of what is lazy asks twice for each, so twice as often with every level.
-    func field(at place: CGRect) -> NSTextField? {
-        if let field = self as? NSTextField, field.isEditable, convert(bounds, to: nil).intersects(place) { return field }
+    func field(at place: CGRect) -> NSView? {
+        if self is LinesView || (self as? NSTextField)?.isEditable == true, convert(bounds, to: nil).intersects(place) { return self }
         for view in subviews.reversed() where !view.isHidden {
             if let field = view.field(at: place) { return field }
         }
