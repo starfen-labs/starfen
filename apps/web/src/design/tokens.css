@@ -1,0 +1,54 @@
+/* Starfen colors and fonts: the fixed points of the brand. Everything else is yours to design.
+   Night is the default. Set data-sky="day" on <html> for the light variant. */
+:root {
+  color-scheme: dark;
+
+  /* Aurora Spectrum: the light sources */
+  --sf-green: #1AFF9B;     /* go: primary action, success, progress */
+  --sf-glacier: #49EAF2;   /* links, focus, file paths */
+  --sf-violet: #9283FF;    /* thinking, selection */
+  --sf-pink: #FF7FC0;      /* a second agent, emphasis */
+  --sf-ember: #FFBD4A;     /* warning */
+  --sf-flare: #FF6266;     /* danger */
+
+  /* Mark: the logo only */
+  --sf-lavender: #8E9ACD;
+  --sf-sage: #A3C8B3;
+  --sf-grad-mark: linear-gradient(135deg, var(--sf-lavender), var(--sf-sage));
+
+  /* Sky and mist */
+  --sf-void: #030409;
+  --sf-night: #0A0C17;
+  --sf-dusk: #181B2D;
+  --sf-ink: #292C35;
+  --sf-frost: #E6EAF5;
+  --sf-mist: #F6F7FB;
+
+  /* Background and text. Every text color here has at least 4.5:1 contrast on --sf-bg. */
+  --sf-bg: var(--sf-void);
+  --sf-fg: #F6F8FF;
+  --sf-text-green: #1AFF9B;
+  --sf-text-glacier: #49EAF2;
+  --sf-text-violet: #A99DFF;
+  --sf-text-pink: #FF7FC0;
+  --sf-text-ember: #FFBD4A;
+  --sf-text-flare: #FF7B7E;
+  --sf-on-aurora: #05060A;   /* text on a fill in an Aurora Spectrum color */
+
+  /* Fonts: the system's */
+  --sf-font: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui, "Inter", "Helvetica Neue", "PingFang TC", "Noto Sans TC", sans-serif;
+  --sf-font-rounded: ui-rounded, "SF Pro Rounded", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --sf-font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+:root[data-sky="day"] {
+  color-scheme: light;
+  --sf-bg: #EEF1FB;
+  --sf-fg: #141726;
+  --sf-text-green: #007749;
+  --sf-text-glacier: #007781;
+  --sf-text-violet: #5D3FD8;
+  --sf-text-pink: #C61D78;
+  --sf-text-ember: #915B00;
+  --sf-text-flare: #C21725;
+}

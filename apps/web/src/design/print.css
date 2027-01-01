@@ -1,0 +1,149 @@
+/* On paper: what was said, or the file that is open, dark on white and as long as it is. The bars, the
+   lists and the buttons stay on the screen. The colours are the day's, which `platform/sky.ts` sees to. */
+@layer moods {
+  @media print {
+    @page {
+      margin: 16mm 15mm;
+    }
+
+    *,
+    *::before,
+    *::after {
+      animation: none;
+      backdrop-filter: none;
+      filter: none;
+      mask-image: none;
+      text-shadow: none;
+      transition: none;
+    }
+
+    /* The lines in a text are drawn that way, and they stay. */
+    *:not(.md *, .shown-sheet *) {
+      box-shadow: none;
+    }
+
+    :root,
+    body,
+    #root,
+    .app,
+    .kept,
+    .leaf,
+    .place,
+    .page,
+    .pages,
+    .scrolls,
+    .column,
+    .talk-place,
+    .talk,
+    .paper,
+    .lines,
+    .files,
+    .file-pane,
+    .pane-file,
+    .pane-body,
+    .seats,
+    .seat,
+    .shown-written,
+    .shown-sheet {
+      display: block;
+      position: static;
+      container: none;
+      width: auto;
+      max-width: none;
+      height: auto;
+      min-height: 0;
+      margin: 0;
+      padding: 0;
+      overflow: visible;
+      background: none;
+    }
+
+    .sky,
+    .bar,
+    .side,
+    .scrim,
+    .notes,
+    .problem,
+    .page-head,
+    .talk-foot,
+    .seat-plate,
+    .takes-files,
+    .line-tools,
+    .files-main:has(+ .file-pane),
+    .pane-foot,
+    .pane-head .tools,
+    .drop-plate,
+    .spring,
+    .code-head button,
+    .work-head button,
+    .folds:not([data-open="true"]),
+    [inert] {
+      display: none;
+    }
+
+    /* These say something by their colour alone, which paper else goes without. */
+    .hairline,
+    .dot,
+    .md,
+    .shown-sheet {
+      print-color-adjust: exact;
+    }
+
+    .glass,
+    .card,
+    .bubble {
+      border: 1px solid color-mix(in srgb, var(--sf-fg) 20%, transparent);
+      background: none;
+      color: var(--text);
+    }
+
+    .glass::before,
+    .glass::after {
+      display: none;
+    }
+
+    .file-pane {
+      border: 0;
+    }
+
+    /* The edge of the last sheet on the right needs its room, or it is cut away. */
+    .lines {
+      padding-inline-end: 1px;
+    }
+
+    .pane-head {
+      padding: 0 0 var(--s4);
+    }
+
+    .shown-picture img {
+      max-height: 230mm;
+    }
+
+    /* Nobody can push a long line aside there. A line of code goes on under its own beginning. */
+    .code-lines,
+    .code-lines code {
+      width: auto;
+      overflow: visible;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+
+    .code-lines.numbered .l {
+      padding-inline-start: 4.5em;
+      text-indent: -4.5em;
+    }
+
+    .md-table,
+    .shown-sheet td {
+      overflow: visible;
+      white-space: normal;
+    }
+
+    .line,
+    .card,
+    .glass,
+    .shown-picture {
+      break-inside: avoid;
+    }
+  }
+}

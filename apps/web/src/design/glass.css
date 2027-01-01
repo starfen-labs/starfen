@@ -1,0 +1,376 @@
+/* What turns with the sky, and the glass that everything is made of. The values are the Mac app's:
+   one material, and `--clear` says how much of the sky comes through it. */
+@layer base {
+  :root {
+    /* How clear the glass is, from 0 (solid) to 1, and how strong the aurora, as the user set them. */
+    --clear: var(--asked-clear, 0.6);
+    --aurora: 0.85;
+
+    /* The sky right behind the panes, and behind the whole window. */
+    --sky-base: #090b16;
+    --sky-window: #080a14;
+    --text: var(--sf-fg);
+    --text-2: color-mix(in srgb, var(--sf-fg) 76%, transparent);
+    --text-3: color-mix(in srgb, var(--sf-fg) 58%, transparent);
+    --control: color-mix(in srgb, var(--sf-fg) 9%, transparent);
+    --well: rgb(3 4 9 / 0.42);
+    --edge: rgb(255 255 255 / 0.08);
+    --shadow: rgb(0 0 0 / 0.5);
+    /* How much the parts in the aurora glow. */
+    --glow: 1;
+
+    --glass-pane: rgb(13 15 28 / calc(0.92 - 0.64 * var(--clear)));
+    --glass-control: rgb(38 43 74 / calc(0.94 - 0.86 * var(--clear)));
+    --glass-sheet: rgb(22 25 44 / calc(0.94 - 0.58 * var(--clear)));
+    --glass-solid: rgb(20 23 40 / calc(0.97 - 0.3 * var(--clear)));
+    /* What the user said, in the talk: the one sheet with a colour of its own. */
+    --glass-mine: rgb(108 92 240 / calc(1 - 0.36 * var(--clear)));
+    --on-mine: #fff;
+
+    /* The light that falls on a sheet from above, and its edge: that catches the light where it comes in,
+       and once more across from there, where it leaves. */
+    --sheen: linear-gradient(rgb(255 255 255 / 0.075), rgb(255 255 255 / 0.025));
+    --rim: linear-gradient(to bottom right, rgb(255 255 255 / 0.4), rgb(255 255 255 / 0.13) 26%, rgb(255 255 255 / 0.06) 52%, rgb(255 255 255 / 0.1) 76%, rgb(255 255 255 / 0.26));
+    /* What floats over the page is thick, like a drop: its edge bends the light, and parts it into colours. */
+    --rim-drop: linear-gradient(to bottom right, rgb(255 255 255 / 0.9), rgb(255 255 255 / 0.3) 22%, rgb(255 255 255 / 0.1) 50%, rgb(255 255 255 / 0.22) 78%, rgb(255 255 255 / 0.66));
+    --thick:
+      inset 0 1px 1.5px -0.5px rgb(255 255 255 / 0.5),
+      inset 0 -1px 1.5px -0.5px rgb(255 255 255 / 0.22),
+      inset 0 9px 12px -11px rgb(255 255 255 / 0.55),
+      inset 0 -10px 14px -11px rgb(170 184 255 / 0.42),
+      inset 7px 0 10px -9px color-mix(in srgb, var(--sf-glacier) 62%, transparent),
+      inset -7px 0 10px -9px color-mix(in srgb, var(--sf-pink) 62%, transparent);
+    /* The same light on a button, which is a small drop with a colour of its own. */
+    --wet:
+      inset 0 1px 1px -0.5px rgb(255 255 255 / 0.62),
+      inset 0 -1px 1px -0.5px rgb(255 255 255 / 0.3),
+      inset 0 7px 9px -8px rgb(255 255 255 / 0.7),
+      inset 0 -7px 9px -8px rgb(255 255 255 / 0.34);
+    /* How strong a light is that a hand brings. */
+    --gleams: 0.6;
+    /* What lies under a colour on glass, what is chosen among its neighbours, what the pointer is over. */
+    --lit: rgb(10 12 23 / 0.3);
+    --chosen: rgb(255 255 255 / 0.14);
+    --hovered: rgb(255 255 255 / 0.07);
+    /* What is in the hand, over all else: nothing shows through it. */
+    --raised: #20243a;
+
+    /* The lights on glass: the brand's, and mist for what is off. */
+    --green: var(--sf-green);
+    --glacier: var(--sf-glacier);
+    --violet: var(--sf-violet);
+    --pink: var(--sf-pink);
+    --ember: var(--sf-ember);
+    --flare: var(--sf-flare);
+    --mist: #8a91ad;
+
+    /* Words in a light's colour on the sky are the brand's; these are the words on its own glass. */
+    --text-mist: #b9bfd6;
+    --word-green: #5cffba;
+    --word-glacier: #7ff1f6;
+    --word-violet: #c3baff;
+    --word-pink: #ffb3da;
+    --word-ember: #ffd58a;
+    --word-flare: #ffa9ab;
+    --word-mist: #d9ddee;
+
+    --blur: 28px;
+    color-scheme: dark;
+  }
+
+  :root[data-sky="day"] {
+    --sky-base: #eef1fb;
+    --sky-window: #e9edfa;
+    --text-2: color-mix(in srgb, var(--sf-fg) 78%, transparent);
+    --text-3: color-mix(in srgb, var(--sf-fg) 64%, transparent);
+    --control: rgb(255 255 255 / 0.62);
+    --well: color-mix(in srgb, var(--sf-fg) 5.5%, transparent);
+    --edge: color-mix(in srgb, var(--sf-fg) 9%, transparent);
+    --shadow: rgb(44 52 110 / 0.22);
+    --glow: 0.55;
+
+    --glass-pane: rgb(255 255 255 / calc(0.94 - 0.62 * var(--clear)));
+    --glass-control: rgb(255 255 255 / calc(0.96 - 0.72 * var(--clear)));
+    --glass-sheet: rgb(255 255 255 / calc(0.97 - 0.46 * var(--clear)));
+    --glass-solid: rgb(255 255 255 / calc(0.98 - 0.22 * var(--clear)));
+    --glass-mine: rgb(93 63 216 / calc(1 - 0.22 * var(--clear)));
+
+    --sheen: linear-gradient(rgb(255 255 255 / 0.5), rgb(255 255 255 / 0.1));
+    --rim: linear-gradient(to bottom right, #fff, rgb(255 255 255 / 0.7) 30%, rgb(44 52 110 / 0.1) 56%, rgb(255 255 255 / 0.7));
+    --rim-drop: linear-gradient(to bottom right, #fff, rgb(255 255 255 / 0.75) 24%, rgb(44 52 110 / 0.14) 52%, rgb(255 255 255 / 0.7) 80%, #fff);
+    --thick:
+      inset 0 1.5px 2px -0.5px #fff,
+      inset 0 -1.5px 2px -0.5px #fff,
+      inset 0 10px 12px -11px #fff,
+      inset 0 -11px 14px -11px rgb(93 63 216 / 0.34),
+      inset 8px 0 10px -9px color-mix(in srgb, var(--sf-glacier) 70%, transparent),
+      inset -8px 0 10px -9px color-mix(in srgb, var(--sf-pink) 60%, transparent);
+    --wet:
+      inset 0 1px 1px -0.5px rgb(255 255 255 / 0.9),
+      inset 0 -1px 1px -0.5px rgb(255 255 255 / 0.6),
+      inset 0 7px 9px -8px rgb(255 255 255 / 0.9),
+      inset 0 -7px 9px -8px rgb(93 63 216 / 0.24);
+    --gleams: 1;
+    --lit: rgb(255 255 255 / 0.55);
+    --chosen: rgb(255 255 255 / 0.92);
+    --hovered: rgb(255 255 255 / 0.5);
+    --raised: #fff;
+
+    /* By day a light on glass is a little deeper, so that it shows on white. */
+    --green: #1ae58e;
+    --glacier: #35d9e8;
+    --mist: #a9b0c8;
+
+    --text-mist: #4a5068;
+    --word-green: var(--sf-text-green);
+    --word-glacier: var(--sf-text-glacier);
+    --word-violet: var(--sf-text-violet);
+    --word-pink: var(--sf-text-pink);
+    --word-ember: var(--sf-text-ember);
+    --word-flare: var(--sf-text-flare);
+    --word-mist: var(--text-mist);
+
+    color-scheme: light;
+  }
+
+  /* Who asks for more contrast gets stronger words and edges, and glass that hides more of the sky. */
+  @media (prefers-contrast: more) {
+    :root,
+    :root[data-sky="day"] {
+      --clear: calc(var(--asked-clear, 0.6) / 3);
+      --text-2: color-mix(in srgb, var(--sf-fg) 92%, transparent);
+      --text-3: color-mix(in srgb, var(--sf-fg) 84%, transparent);
+      --edge: color-mix(in srgb, var(--sf-fg) 36%, transparent);
+      --rim: linear-gradient(color-mix(in srgb, var(--sf-fg) 64%, transparent), color-mix(in srgb, var(--sf-fg) 40%, transparent));
+      --rim-drop: var(--rim);
+      --thick: 0 0 transparent;
+      --wet: 0 0 transparent;
+    }
+  }
+
+  /* Where the device paints with a few colours of its own, a line tells what light and glass told. */
+  @media (forced-colors: active) {
+    :root,
+    :root[data-sky="day"] {
+      --rim: linear-gradient(CanvasText, CanvasText);
+      --rim-drop: var(--rim);
+    }
+  }
+
+  /* Who asks for less transparency gets solid sheets, and nothing has to be blurred. */
+  @media (prefers-reduced-transparency: reduce) {
+    :root {
+      --clear: 0;
+      --blur: 0px;
+    }
+  }
+
+  :root {
+    color: var(--text);
+    background: var(--sky-window);
+  }
+}
+
+@layer parts {
+  @property --light-x {
+    syntax: "<length>";
+    inherits: false;
+    initial-value: 0px;
+  }
+
+  @property --light-y {
+    syntax: "<length>";
+    inherits: false;
+    initial-value: 0px;
+  }
+
+  @property --lit-up {
+    syntax: "<number>";
+    inherits: false;
+    initial-value: 0;
+  }
+
+  /* A sheet of glass: its fill, the light on it, a bright rim, and what it blurs behind it.
+     `--fill` is one of the glass colours, `--round` its corners. */
+  .glass {
+    --fill: var(--glass-pane);
+    --round: 20px;
+    --lies: 0 10px 30px -12px var(--shadow);
+    --edges: var(--rim);
+    position: relative;
+    border-radius: var(--round);
+    background: var(--sheen), var(--fill);
+    backdrop-filter: blur(var(--blur)) saturate(1.5);
+    box-shadow: var(--lies);
+    isolation: isolate;
+  }
+
+  /* The rim is a line of light around the sheet, brighter on top: a border can't fade, a mask can. */
+  .glass::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    padding: 1px;
+    border-radius: inherit;
+    --light-x: inherit;
+    --light-y: inherit;
+    background: radial-gradient(circle 150px at var(--light-x) var(--light-y), rgb(255 255 255 / calc(var(--lit-up) * var(--gleams))), transparent), var(--edges);
+    transition: --lit-up 400ms ease-out;
+    mask:
+      linear-gradient(#000 0 0) content-box exclude,
+      linear-gradient(#000 0 0);
+    pointer-events: none;
+  }
+
+  @media (hover: hover) {
+    .glass:hover::before {
+      --lit-up: 1;
+    }
+  }
+
+  @media (forced-colors: active) {
+    .glass::before {
+      forced-color-adjust: none;
+    }
+  }
+
+  /* A drop of glass: clear enough to see what goes on under it, with an edge that is thick. In Chromium
+     `--lens` bends what is seen there. */
+  .glass.control {
+    --fill: var(--glass-control);
+    --edges: var(--rim-drop);
+    --lies: 0 8px 22px -10px var(--shadow);
+    --lens: blur(calc(var(--blur) * 0.28));
+    backdrop-filter: var(--lens) saturate(1.8);
+    box-shadow: var(--thick), var(--lies);
+  }
+
+  /* Light goes on in it where it is pressed, and goes out slowly. */
+  .glass.control::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    border-radius: inherit;
+    --light-x: inherit;
+    --light-y: inherit;
+    background: radial-gradient(circle 90px at var(--light-x) var(--light-y), rgb(255 255 255 / var(--gleams)), transparent);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 700ms ease-out;
+  }
+
+  .glass.control:active::after {
+    opacity: 0.55;
+    transition-duration: 60ms;
+  }
+
+  .glass.solid {
+    --fill: var(--glass-solid);
+    --edges: var(--rim-drop);
+    box-shadow: var(--thick), var(--lies);
+  }
+
+  /* A thin sheet that lies in the page and moves with it. There are many, so none of them blurs. */
+  .glass.sheet {
+    --fill: var(--glass-sheet);
+    --lies: 0 6px 18px -12px var(--shadow);
+    backdrop-filter: none;
+  }
+
+  .glass.flat {
+    --lies: 0 0 transparent;
+  }
+
+  /* Nothing shows through it then that could be blurred or bent. */
+  @media (prefers-reduced-transparency: reduce) {
+    .glass:is(*, .control) {
+      backdrop-filter: none;
+    }
+  }
+
+  /* A light around a part, as if the aurora shone through there. `--light` is one of the lights. */
+  .glows {
+    box-shadow: 0 0 14px color-mix(in srgb, var(--light) calc(55% * var(--glow)), transparent);
+  }
+
+  /* A piece of glass in a light's colour, and the words on it. */
+  .tinted {
+    background: color-mix(in srgb, var(--light) 16%, transparent);
+    color: var(--word);
+  }
+
+  .green {
+    --light: var(--green);
+    --word: var(--word-green);
+    --said: var(--sf-text-green);
+  }
+
+  .glacier {
+    --light: var(--glacier);
+    --word: var(--word-glacier);
+    --said: var(--sf-text-glacier);
+  }
+
+  .violet {
+    --light: var(--violet);
+    --word: var(--word-violet);
+    --said: var(--sf-text-violet);
+  }
+
+  .pink {
+    --light: var(--pink);
+    --word: var(--word-pink);
+    --said: var(--sf-text-pink);
+  }
+
+  .ember {
+    --light: var(--ember);
+    --word: var(--word-ember);
+    --said: var(--sf-text-ember);
+  }
+
+  .flare {
+    --light: var(--flare);
+    --word: var(--word-flare);
+    --said: var(--sf-text-flare);
+  }
+
+  .mist {
+    --light: var(--mist);
+    --word: var(--word-mist);
+    --said: var(--text-mist);
+  }
+
+  /* The light that a piece of work stands in while it has something to tell, and of what leads to it. */
+  [data-tone="ember"] {
+    --tone: var(--ember);
+    --told: var(--word-ember);
+    --deep: 32%;
+  }
+
+  [data-tone="green"] {
+    --tone: var(--green);
+    --told: var(--word-green);
+    --deep: 21%;
+  }
+
+  [data-tone="flare"] {
+    --tone: var(--flare);
+    --told: var(--word-flare);
+    --deep: 21%;
+  }
+
+  [data-tone="violet"] {
+    --tone: var(--violet);
+    --told: var(--word-violet);
+    --deep: 21%;
+  }
+
+  [data-tone="ink"] {
+    --tone: var(--text);
+    --told: var(--text-2);
+    --deep: 8%;
+  }
+}

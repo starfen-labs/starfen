@@ -1,0 +1,151 @@
+/* The switch between neighbours: a capsule of control glass with one lit piece that glides to
+   what is chosen. The piece is glass in the place's own light, drawn long on its way. */
+@layer parts {
+  .segments {
+    --light: var(--sf-violet);
+    --beside: var(--sf-pink);
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(var(--count), minmax(0, 1fr));
+    gap: 2px;
+    padding: 3px;
+    /* A finger carries the lit piece to the sides, and still moves the page up and down. */
+    touch-action: pan-y;
+  }
+
+  .segments > a,
+  .segments > button {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    height: calc(30px + var(--touch));
+    padding: 0 14px;
+    border-radius: 999px;
+    color: var(--text-2);
+    /* Large letters grow here only as far as the names stay apart. */
+    font-size: min(0.8125rem, (100cqw - 40px) / var(--count) / 4.3);
+    font-weight: 500;
+    white-space: nowrap;
+    user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-user-drag: none;
+    transition:
+      color 200ms ease-out,
+      scale var(--spring-time) var(--spring);
+  }
+
+  .segments > [aria-current="page"],
+  .segments > [aria-pressed="true"] {
+    color: var(--text);
+    font-weight: 600;
+  }
+
+  /* A name is laid out at its widest weight, so nothing shifts when it is chosen. */
+  .segments .name {
+    display: grid;
+    grid-template-columns: auto;
+    justify-items: center;
+  }
+
+  .segments .name::after {
+    content: attr(data-name);
+    height: 0;
+    overflow: hidden;
+    font-weight: 600;
+    visibility: hidden;
+  }
+
+  .segments .badge {
+    font-family: var(--sf-font-rounded);
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--word-green);
+  }
+
+  .segments .lit {
+    position: absolute;
+    z-index: 1;
+    top: 3px;
+    bottom: 3px;
+    left: calc(3px + var(--at) * (100% - 4px) / var(--count));
+    right: calc(3px + (var(--count) - 1 - var(--at)) * (100% - 4px) / var(--count));
+    border-radius: 999px;
+    background:
+      radial-gradient(22px 100% at 0% 50%, color-mix(in srgb, var(--light) 42%, transparent), transparent),
+      radial-gradient(22px 100% at 100% 50%, color-mix(in srgb, var(--beside) 42%, transparent), transparent),
+      linear-gradient(color-mix(in srgb, var(--light) 38%, rgb(255 255 255 / 0.1)), color-mix(in srgb, var(--light) 22%, rgb(20 24 44 / 0.3)));
+    box-shadow:
+      inset 0 0 0 1px rgb(255 255 255 / 0.28),
+      0 0 12px color-mix(in srgb, var(--light) calc(24% * var(--glow)), transparent);
+    /* The edge that leads is there sooner than the one that follows. */
+    --leads: 300ms var(--glide);
+    --follows: 460ms var(--glide);
+    transition:
+      left var(--follows),
+      right var(--leads),
+      scale var(--bounce-time) var(--bounce),
+      background 400ms ease-out,
+      box-shadow 400ms ease-out;
+  }
+
+  .segments[data-toward="left"] .lit {
+    transition:
+      left var(--leads),
+      right var(--follows),
+      scale var(--bounce-time) var(--bounce),
+      background 400ms ease-out,
+      box-shadow 400ms ease-out;
+  }
+
+  /* In the hand it is a drop: larger than its place, clear, and always a little behind the finger. What
+     lies under it is seen larger. */
+  .segments[data-held] .lit {
+    --leads: 110ms ease-out;
+    --follows: 240ms ease-out;
+    scale: 1.08 1.2;
+  }
+
+  .segments[data-held] > [data-under] {
+    color: var(--text);
+    scale: 1.14;
+  }
+
+  :root[data-sky="day"] .segments .lit {
+    background:
+      radial-gradient(22px 100% at 0% 50%, color-mix(in srgb, var(--light) 42%, transparent), transparent),
+      radial-gradient(22px 100% at 100% 50%, color-mix(in srgb, var(--beside) 42%, transparent), transparent),
+      linear-gradient(color-mix(in srgb, var(--light) 20%, rgb(255 255 255 / 0.72)), color-mix(in srgb, var(--light) 34%, rgb(255 255 255 / 0.4)));
+    box-shadow:
+      inset 0 0 0 1px rgb(255 255 255 / 0.85),
+      0 0 12px color-mix(in srgb, var(--light) 36%, transparent);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .segments .lit {
+      transition: none;
+    }
+  }
+
+  .segments.green {
+    --light: var(--green);
+    --beside: var(--glacier);
+  }
+
+  .segments.glacier {
+    --light: var(--glacier);
+    --beside: var(--violet);
+  }
+
+  .segments.violet {
+    --light: var(--violet);
+    --beside: var(--pink);
+  }
+
+  .segments.ember {
+    --light: var(--ember);
+    --beside: var(--pink);
+  }
+}
