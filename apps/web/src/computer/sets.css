@@ -1,0 +1,287 @@
+/* How its computer is set: the sizes to choose from, the sheet with its four parts, and the page
+   before there is one. */
+@layer places {
+  .chooser {
+    display: grid;
+  }
+
+  .chooser > h3 {
+    padding: 0 2px 7px;
+    color: var(--text-2);
+    font-size: 0.78rem;
+    font-weight: 600;
+  }
+
+  .chooser > h3 ~ h3 {
+    padding-top: var(--s4);
+  }
+
+  .chooser > .foot-words {
+    padding: var(--s3) 2px 0;
+  }
+
+  .system-row {
+    display: flex;
+    align-items: center;
+    gap: var(--s3);
+    min-height: 48px;
+    padding: 8px var(--s3);
+    border-radius: 13px;
+    background: color-mix(in srgb, var(--sf-fg) 5%, transparent);
+    font-size: 0.845rem;
+    transition:
+      background-color var(--hover-time) ease-out,
+      box-shadow var(--hover-time) ease-out;
+  }
+
+  .system-row > span {
+    display: grid;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .system-row small {
+    color: var(--text-3);
+    font-size: 0.72rem;
+    line-height: 1.4;
+  }
+
+  .system-row > svg {
+    color: var(--word-violet);
+  }
+
+  .system-row[data-chosen="true"],
+  .size-tile[aria-pressed="true"] {
+    background: color-mix(in srgb, var(--sf-violet) 20%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sf-violet) 46%, transparent);
+  }
+
+  .size-tiles {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(116px, 1fr));
+    gap: var(--s2);
+  }
+
+  .size-tile {
+    display: grid;
+    align-content: start;
+    gap: 3px;
+    padding: 9px 11px;
+    border-radius: 13px;
+    background: color-mix(in srgb, var(--sf-fg) 5%, transparent);
+    text-align: start;
+    transition:
+      background-color var(--hover-time) ease-out,
+      box-shadow var(--hover-time) ease-out,
+      scale var(--spring-time) var(--spring);
+  }
+
+  .size-tile:active {
+    scale: 0.97;
+  }
+
+  .size-tile b {
+    font-size: 0.8125rem;
+  }
+
+  .size-tile[aria-pressed="true"] b {
+    color: var(--word-violet);
+  }
+
+  .size-tile span {
+    color: var(--text-3);
+    font-size: 0.72rem;
+  }
+
+  @media (hover: hover) {
+    .size-tile[aria-pressed="false"]:hover {
+      background: color-mix(in srgb, var(--sf-fg) 9%, transparent);
+    }
+  }
+
+  .size-sliders {
+    padding: 10px 2px 0;
+  }
+
+  .among-title {
+    flex: none;
+    width: 96px;
+    color: var(--text-2);
+    font-size: 0.78rem;
+  }
+
+  .among-told {
+    flex: none;
+    width: 62px;
+    font-size: 0.78rem;
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+    text-align: end;
+  }
+}
+
+@layer places {
+  .sets {
+    display: flex;
+    flex-direction: column;
+    /* The same for each part, so that the sheet stays as it is while one goes through them. */
+    height: min(448px, 100dvh - 40px);
+    padding: var(--s4) var(--s5) var(--s5);
+  }
+
+  .sets-head {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: space-between;
+    padding-bottom: var(--s3);
+  }
+
+  .sets-parts {
+    --round: 999px;
+    flex: none;
+    align-self: start;
+    max-width: 100%;
+    margin-bottom: var(--s4);
+  }
+
+  .sets-part {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden auto;
+  }
+
+  .sets-part .far-folders {
+    flex: 1;
+    height: auto;
+    border-radius: 14px;
+    background: var(--well);
+  }
+
+  .sets-rows {
+    display: grid;
+    flex: 1;
+    align-content: start;
+    min-width: 0;
+  }
+
+  .sets-foot {
+    max-width: 520px;
+    margin-top: auto;
+    padding-top: var(--s3);
+  }
+
+  .set-row {
+    display: flex;
+    align-items: center;
+    gap: var(--s3);
+    min-height: calc(46px + var(--touch) / 2);
+    padding: 5px 0;
+    box-shadow: 0 1px 0 var(--edge);
+  }
+
+  .set-row:last-child {
+    box-shadow: none;
+  }
+
+  .set-row > svg {
+    color: var(--sf-text-glacier);
+  }
+
+  .set-names {
+    display: grid;
+    flex: 1;
+    min-width: 0;
+    font-size: 0.8125rem;
+  }
+
+  .set-names b {
+    font-weight: 550;
+  }
+
+  .set-names small {
+    color: var(--text-3);
+    font-size: 0.72rem;
+  }
+
+  .sets-more {
+    justify-self: start;
+    margin-top: var(--s3);
+  }
+
+  .set-asks {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--s2);
+    padding: 10px 0;
+  }
+
+  .set-asks .words {
+    flex-basis: 100%;
+  }
+
+  .name-field {
+    flex: 0 1 220px;
+    min-height: calc(32px + var(--touch));
+  }
+
+  .copies {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--s4) var(--s6);
+  }
+
+  .copies .sets-rows {
+    flex: 1 1 260px;
+  }
+
+  .copies-clock {
+    flex: none;
+    margin-inline: auto;
+    transition: opacity var(--quick-time) ease-out;
+  }
+
+  .copies-clock[inert] {
+    opacity: 0.35;
+  }
+
+  /* Before there is one: what it is for, how large it would be, and the button that gets it. */
+  .computer-none {
+    display: grid;
+    justify-items: center;
+    gap: var(--s4);
+    text-align: center;
+  }
+
+  .computer-none h1 {
+    font-size: 1.5rem;
+    letter-spacing: -0.025em;
+  }
+
+  .computer-none .words {
+    font-size: 0.875rem;
+    text-wrap: balance;
+  }
+
+  .none-sign {
+    display: grid;
+    place-items: center;
+    width: 64px;
+    height: 64px;
+    border-radius: 21px;
+    background: color-mix(in srgb, var(--violet) 18%, transparent);
+    box-shadow:
+      inset 0 0 0 1px color-mix(in srgb, var(--violet) 40%, transparent),
+      0 0 34px color-mix(in srgb, var(--violet) calc(30% * var(--glow)), transparent);
+    color: var(--word-violet);
+  }
+
+  .none-chooser {
+    width: 100%;
+    max-width: 540px;
+    padding: var(--s4);
+    text-align: start;
+  }
+}

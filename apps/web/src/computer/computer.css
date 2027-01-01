@@ -1,0 +1,914 @@
+/* The Personal Agent's own computer: its page, its screen with what stands on it, and the sheet
+   that brings the screen to wherever the user is. */
+@layer places {
+  .computer-page {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    width: min(1240px, 100%);
+    min-height: 0;
+    margin-inline: auto;
+    padding: var(--s3) var(--s4) calc(var(--s4) + var(--edge-bottom));
+  }
+
+  .computer-head {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s2);
+    padding: 0 7px var(--s2);
+  }
+
+  .computer-names {
+    display: grid;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .computer-names h1,
+  .screen-names h2,
+  .sets-head h2 {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+    font-size: 1.0625rem;
+    letter-spacing: -0.02em;
+  }
+
+  .computer-names p,
+  .screen-names p,
+  .sets-head p {
+    color: var(--text-3);
+    font-size: 0.75rem;
+  }
+
+  .computer-turns {
+    --round: 999px;
+    transition: opacity var(--hover-time) ease-out;
+  }
+
+  .computer-turns[inert] {
+    opacity: 0.45;
+  }
+
+  .power-button[data-power="on"] {
+    color: var(--sf-text-green);
+  }
+
+  /* When the screen gets another shape, its frame glides to that. */
+  @property --shape {
+    syntax: "<number>";
+    inherits: true;
+    initial-value: 1.6;
+  }
+
+  /* The screen is as large as its shape allows in the room there is, and what is left stays empty. */
+  .stage-place {
+    position: relative;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    align-items: center;
+    min-height: 0;
+    padding: 7px;
+    container: stage / size;
+    transition: --shape var(--glide-time) var(--glide);
+  }
+
+  .stage {
+    position: relative;
+    flex: none;
+    width: min(100cqw, calc((100cqh - var(--tools, 0px)) * var(--shape)));
+    aspect-ratio: var(--shape);
+    overflow: hidden;
+    border-radius: 12px;
+    background: linear-gradient(#151a29, #090b12);
+    box-shadow:
+      0 0 0 6px var(--glass-sheet),
+      0 0 0 7px var(--edge),
+      0 18px 50px -18px var(--shadow);
+    color: #fff;
+    isolation: isolate;
+  }
+
+  .stage canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    /* Until its frame has the same shape, some of it is cut off, and nothing is ever squeezed. */
+    object-fit: cover;
+    object-position: 50% 0;
+    transform-origin: 0 0;
+    opacity: 0;
+    cursor: pointer;
+    touch-action: none;
+    user-select: none;
+    transition:
+      opacity 420ms ease-out,
+      filter 700ms ease-out;
+  }
+
+  .stage[data-live="true"] canvas,
+  .stage[data-power="on"] .still {
+    opacity: 1;
+  }
+
+  .stage[data-mine="true"] canvas {
+    cursor: var(--pointer, default);
+  }
+
+  /* While it goes off, what was there last loses its light. */
+  .stage[data-power="stopping"] canvas {
+    opacity: 0.4;
+    filter: grayscale(1) blur(7px) brightness(0.55);
+  }
+
+  /* The light that comes up behind the dial while it wakes. */
+  .stage-light {
+    position: absolute;
+    inset: 0;
+    background:
+      radial-gradient(70% 90% at 30% 118%, rgb(26 255 155 / 0.34), transparent),
+      radial-gradient(60% 80% at 76% 122%, rgb(73 234 242 / 0.3), transparent);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 1.2s ease-out;
+  }
+
+  .stage[data-live="false"]:is([data-power="preparing"], [data-power="starting"], [data-power="on"]) .stage-light {
+    opacity: 1;
+  }
+
+  /* The rim says whose pointer it is, and nothing under it is covered. */
+  .stage::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    border-radius: inherit;
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.08);
+    pointer-events: none;
+    transition: box-shadow var(--quick-time) ease-out;
+  }
+
+  .stage[data-mine="true"]::after {
+    box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--sf-ember) 70%, transparent);
+  }
+
+  /* Takes the keys, unseen. It shows only what an input method is putting together. */
+  .stage-keys {
+    position: absolute;
+    top: 0;
+    left: 0;
+    z-index: 4;
+    width: 2px;
+    height: 28px;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    border: 0;
+    outline: none;
+    border-radius: 7px;
+    background: var(--raised);
+    color: var(--text);
+    font-size: 16px;
+    line-height: 28px;
+    white-space: pre;
+    resize: none;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .stage-keys[data-composing] {
+    width: auto;
+    min-width: 6em;
+    padding: 0 8px;
+    field-sizing: content;
+    opacity: 1;
+  }
+
+  .stage-hint,
+  .stage-told {
+    position: absolute;
+    left: 50%;
+    z-index: 4;
+    max-width: calc(100% - 24px);
+    padding: 6px 13px;
+    border-radius: 999px;
+    background: rgb(5 6 10 / 0.82);
+    font-size: 0.75rem;
+    font-weight: 600;
+    line-height: 18px;
+    white-space: nowrap;
+    translate: -50% 0;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .stage-hint {
+    bottom: 12px;
+    transition: opacity var(--hover-time) ease-out;
+  }
+
+  @media (hover: hover) {
+    .stage:hover .stage-hint {
+      opacity: 1;
+    }
+  }
+
+  @media (hover: none) {
+    .stage-hint {
+      opacity: 1;
+    }
+  }
+
+  /* Said at the beginning of the user's turn, and gone before it is in the way. */
+  .stage-told {
+    top: 12px;
+    color: var(--sf-ember);
+    animation: tells 3.8s ease-in-out;
+  }
+
+  @keyframes tells {
+    8%,
+    88% {
+      opacity: 1;
+    }
+  }
+
+  /* The pointer that fingers move from afar, as that computer draws it, and never too small to be found. */
+  .stage-pointer,
+  .stage-ring {
+    position: absolute;
+    top: 0;
+    left: 0;
+    z-index: 3;
+    width: 0;
+    height: 0;
+    pointer-events: none;
+  }
+
+  .stage[data-pad="false"] .stage-pointer {
+    visibility: hidden;
+  }
+
+  .stage-pointer img {
+    width: auto;
+    max-width: none;
+    height: clamp(22px, calc(var(--tall) * var(--grain, 1) * 1px), 44px);
+    filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.5));
+  }
+
+  /* A ring says that a finger was felt, and wide around one that rests, that it holds now. */
+  .stage-ring::before {
+    content: "";
+    position: absolute;
+    inset: -36px;
+    border: 2.5px solid var(--sf-ember);
+    border-radius: 50%;
+    box-shadow: 0 0 0 1px rgb(0 0 0 / 0.25);
+    opacity: 0;
+  }
+
+  .stage-ring[data-feels="tap"]::before {
+    animation: taps 360ms ease-out;
+  }
+
+  .stage-ring[data-feels="rest"]::before {
+    animation: rests var(--spring-time) var(--spring) forwards;
+  }
+
+  @keyframes taps {
+    from {
+      opacity: 0.9;
+      scale: 0.12;
+    }
+
+    to {
+      scale: 0.62;
+    }
+  }
+
+  @keyframes rests {
+    from {
+      scale: 0.4;
+    }
+
+    to {
+      opacity: 1;
+    }
+  }
+
+  /* What a phone's keys don't have, under the thumb. Whoever has a keyboard doesn't see it. */
+  .stage-tools {
+    display: none;
+  }
+
+  @media (pointer: coarse) {
+    .stage-place[data-used="true"] {
+      --tools: 64px;
+    }
+
+    .stage-tools {
+      --round: 27px;
+      display: block;
+      flex: none;
+      max-width: 100%;
+      margin-top: 10px;
+      overflow: hidden;
+    }
+
+    .tools-row {
+      display: flex;
+      gap: 2px;
+      padding: 5px;
+      overflow-x: auto;
+      overscroll-behavior: contain;
+      scrollbar-width: none;
+    }
+
+    .tools-row .button {
+      flex: none;
+      min-width: 44px;
+      height: 44px;
+      padding-inline: 11px;
+      border-radius: 22px;
+    }
+
+    .tools-row .button:not(.go) {
+      background: none;
+      box-shadow: none;
+    }
+
+    .tools-row .button.round {
+      padding: 0;
+    }
+
+    .tools-row .button:active {
+      background: color-mix(in srgb, var(--sf-fg) 14%, transparent);
+    }
+
+    .tools-row .button[aria-pressed="true"] {
+      background: color-mix(in srgb, var(--sf-ember) 28%, transparent);
+      color: var(--word-ember);
+    }
+
+    /* One that stays until it is pressed again has a line under it. */
+    .tools-row .button[data-held="stays"] {
+      text-decoration: underline 2px;
+      text-underline-offset: 5px;
+    }
+
+    /* Over a phone's keys the bar lies on the screen, which stays as large as it was and only moves. */
+    :root[data-keys="up"] :is(.computer-page, .screen-panel.whole) .stage-place[data-used="true"] {
+      justify-content: flex-start;
+
+      > .stage {
+        width: var(--stood-width);
+        height: var(--stood-height);
+        aspect-ratio: auto;
+      }
+
+      > .stage-tools {
+        position: absolute;
+        inset: auto 0 0;
+        z-index: 5;
+        width: fit-content;
+        margin-inline: auto;
+      }
+    }
+  }
+
+  /* The middle of a screen that shows nothing yet: one button, and what comes of it. */
+  .power-look {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    gap: 18px;
+    padding: var(--s4);
+    color: #fff;
+    text-align: center;
+  }
+
+  .power-look:not(:disabled) {
+    cursor: pointer;
+  }
+
+  .dial {
+    --done: 0;
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 88px;
+    height: 88px;
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--light) 17%, transparent);
+    box-shadow: 0 0 34px color-mix(in srgb, var(--light) 42%, transparent);
+    color: var(--light);
+    transition:
+      scale var(--spring-time) var(--spring),
+      background-color var(--quick-time) ease-out,
+      box-shadow var(--quick-time) ease-out;
+  }
+
+  .dial > b {
+    font-family: var(--sf-font-rounded);
+    font-size: 1.1875rem;
+    font-variant-numeric: tabular-nums;
+    color: #fff;
+  }
+
+  .power-look[data-power="off"] .dial {
+    background: rgb(255 255 255 / 0.07);
+    box-shadow: none;
+    color: rgb(255 255 255 / 0.86);
+  }
+
+  @media (hover: hover) {
+    .power-look[data-power="off"]:hover .dial {
+      background: color-mix(in srgb, var(--light) 17%, transparent);
+      box-shadow: 0 0 34px color-mix(in srgb, var(--light) 42%, transparent);
+      color: var(--light);
+      scale: 1.05;
+    }
+  }
+
+  .power-look:active .dial {
+    scale: 0.95;
+  }
+
+  /* The ring fills as it goes, and glides to each new number. Without one, an arc goes round. */
+  .dial-ring {
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    background: conic-gradient(var(--light) calc(var(--done) * 1turn), rgb(255 255 255 / 0.16) 0);
+    mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px));
+    transition: --done var(--glide-time) var(--glide);
+  }
+
+  @property --done {
+    syntax: "<number>";
+    inherits: true;
+    initial-value: 0;
+  }
+
+  .power-look[data-power="preparing"] .dial:not([data-known]) .dial-ring {
+    background: conic-gradient(rgb(255 255 255 / 0.16) 62%, var(--light));
+    animation: turns 1.3s linear infinite;
+  }
+
+  .dial-rim {
+    --beside: var(--glacier);
+    --pace: 2.6;
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+  }
+
+  .ripples {
+    position: absolute;
+    inset: 0;
+  }
+
+  .ripples::before,
+  .ripples::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border: 1.5px solid var(--light);
+    border-radius: 50%;
+    opacity: 0;
+    animation: ripples 2.8s ease-out infinite;
+  }
+
+  .ripples::after {
+    animation-delay: 1.4s;
+  }
+
+  @keyframes ripples {
+    from {
+      opacity: 0.6;
+    }
+
+    to {
+      opacity: 0;
+      scale: 2.2;
+    }
+  }
+
+  .power-words {
+    display: grid;
+    gap: 6px;
+    /* Room for two lines of it, so that the dial stays where it is when other words come. */
+    min-height: 66px;
+    align-content: start;
+  }
+
+  .power-words b {
+    font-size: 1.0625rem;
+    letter-spacing: -0.01em;
+  }
+
+  .power-words span {
+    max-width: 390px;
+    color: rgb(255 255 255 / 0.66);
+    font-size: 0.78rem;
+    line-height: 1.45;
+    text-wrap: pretty;
+  }
+
+  @container stage (width < 460px) {
+    .power-look {
+      gap: 10px;
+      padding: var(--s3);
+    }
+
+    .dial {
+      width: 64px;
+      height: 64px;
+    }
+
+    .power-words span {
+      font-size: 0.72rem;
+    }
+  }
+
+  /* Under the screen: what is asked there, or that the pointer is the user's. */
+  .turn-bar {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin: var(--s2) 7px 0;
+    padding: 12px 14px 12px 16px;
+    border-radius: 18px;
+    background: var(--sheen), var(--glass-sheet);
+    box-shadow: inset 0 0 0 1px var(--edge);
+  }
+
+  .turn-words {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .turn-words h3 {
+    font-size: 0.9375rem;
+    letter-spacing: -0.01em;
+    text-wrap: pretty;
+  }
+
+  .turn-words p {
+    margin-top: 3px;
+    color: var(--text-2);
+    font-size: 0.78rem;
+    line-height: 1.45;
+    text-wrap: pretty;
+  }
+
+  .turn-buttons {
+    display: flex;
+    flex: none;
+    gap: var(--s2);
+  }
+
+  @container page (width < 640px) {
+    .computer-page {
+      padding-inline: var(--s2);
+    }
+
+    .computer-turns {
+      order: 5;
+      width: 100%;
+    }
+
+    .computer-turns .segments > button {
+      flex: 1;
+    }
+  }
+
+  /* With a phone's keys up there is room for the screen, and for nothing else. */
+  :root[data-keys="up"] :is(.computer-head, .turn-bar, .screen-head) {
+    display: none;
+  }
+}
+
+/* The sheet with the screen. The room for what is asked under it is kept from the start. */
+@layer places {
+  .screen-panel .panel-card {
+    width: auto;
+    max-width: 100%;
+    padding: 12px;
+  }
+
+  .screen-sheet {
+    display: flex;
+    flex-direction: column;
+    width: min(1096px, 100vw - 56px, (100dvh - 200px) * var(--shape, 1.6));
+  }
+
+  .screen-head {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 10px;
+    min-height: 40px;
+    padding: 0 0 var(--s2) 6px;
+  }
+
+  .screen-head > svg {
+    color: var(--text-2);
+  }
+
+  .screen-names {
+    display: grid;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .screen-names h2 {
+    font-size: 0.9375rem;
+  }
+
+  .screen-turn {
+    display: none;
+  }
+
+  .screen-sheet .stage-place {
+    flex: none;
+    padding: 0;
+    container-type: inline-size;
+  }
+
+  .screen-sheet .stage {
+    width: 100%;
+    border-radius: 14px;
+    box-shadow: none;
+  }
+
+  .screen-sheet .turn-bar {
+    margin: 10px 0 0;
+    background: var(--well);
+    box-shadow: none;
+  }
+
+  /* All of this device's screen. The rest stands beside it where that is wider, else over it. */
+  .screen-panel.whole {
+    padding: 0;
+  }
+
+  .screen-panel.whole .panel-card {
+    --round: 0px;
+    width: 100%;
+    height: 100%;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    overflow: clip;
+  }
+
+  .screen-panel.whole:not(.alone) .panel-card {
+    animation-name: comes-out;
+  }
+
+  .screen-panel.whole .screen-sheet {
+    width: 100%;
+    height: 100dvh;
+    padding: calc(var(--s2) + var(--edge-top)) calc(var(--s2) + var(--edge-right)) calc(var(--s2) + var(--edge-bottom)) calc(var(--s2) + var(--edge-left));
+    background: var(--sky-window);
+  }
+
+  .screen-panel.whole .stage-place {
+    flex: 1;
+    justify-content: center;
+    container-type: size;
+  }
+
+  .screen-panel.whole .stage {
+    width: min(100cqw, calc((100cqh - var(--tools, 0px)) * var(--shape)));
+    border-radius: 8px;
+  }
+
+  .screen-panel.whole .screen-turn {
+    display: inline-flex;
+  }
+
+  .screen-panel.whole .turn-bar[data-mine="true"]:not([data-asks="true"]) {
+    display: none;
+  }
+
+  /* A phone that is used for it: the screen, what goes with it, and what is asked there in one line. */
+  .screen-panel.alone .screen-sheet {
+    padding: calc(6px + var(--edge-top)) calc(6px + var(--edge-right)) max(8px, env(safe-area-inset-bottom, 0px) - 10px, var(--keys)) calc(6px + var(--edge-left));
+  }
+
+  .screen-panel.alone .screen-head > svg {
+    display: none;
+  }
+
+  .screen-panel.alone .turn-bar {
+    flex-wrap: nowrap;
+    padding: 8px 8px 8px 12px;
+  }
+
+  .screen-panel.alone .turn-bar p,
+  .screen-panel.alone .screen-sheet:has(.turn-bar[data-asks="true"]) .screen-turn {
+    display: none;
+  }
+
+  @media (width < 640px) {
+    .screen-panel .panel-card {
+      padding: 12px 12px calc(12px + var(--own-line));
+    }
+
+    .screen-sheet {
+      width: 100%;
+    }
+  }
+
+  @media (aspect-ratio > 17/10) and (height < 560px) {
+    .screen-panel.whole .screen-sheet {
+      display: grid;
+      grid-template: "screen head" minmax(0, 1fr) "asks asks" auto / minmax(0, 1fr) auto;
+      gap: 0 var(--s2);
+    }
+
+    .screen-panel.whole .screen-head {
+      flex-direction: column;
+      grid-area: head;
+      align-items: end;
+      padding: 0;
+    }
+
+    .screen-panel.whole .screen-head > :is(svg, .screen-names) {
+      display: none;
+    }
+
+    .screen-panel.whole .stage-place {
+      grid-area: screen;
+      flex-direction: row;
+      gap: 14px;
+    }
+
+    /* The keys stand beside it, under the other thumb, so that it has all of the height. */
+    .screen-panel.whole .stage-place[data-used="true"] {
+      --tools: 0px;
+      --aside: 138px;
+    }
+
+    .screen-panel.whole .stage {
+      width: min(calc(100cqw - var(--aside, 0px)), calc(100cqh * var(--shape)));
+    }
+
+    .screen-panel.whole .stage-tools {
+      order: -1;
+      margin: 0;
+    }
+
+    .screen-panel.whole .tools-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      max-height: 100cqh;
+      overflow: hidden auto;
+    }
+
+    .screen-panel.whole .tools-row .button {
+      min-width: 56px;
+      padding-inline: 4px;
+    }
+
+    .screen-panel.whole .tools-paste {
+      grid-column: span 2;
+    }
+
+    .screen-panel.whole .tools-row [data-arrow] {
+      order: 1;
+    }
+
+    .screen-panel.whole .tools-row :is([data-arrow="down"], [data-arrow="up"]) {
+      order: 2;
+    }
+
+    /* Over the keys they are a row again, and the screen stays where it was beside them. */
+    :root[data-keys="up"] .screen-panel.whole .stage-place[data-used="true"] {
+      --tools: 64px;
+      align-items: flex-start;
+
+      > .stage {
+        margin-inline-start: var(--aside);
+      }
+
+      .tools-row {
+        display: flex;
+      }
+
+      .tools-row [data-arrow] {
+        order: 0;
+      }
+    }
+  }
+
+  @media (width < 720px) {
+    .turn-bar {
+      flex-wrap: wrap;
+    }
+
+    .turn-bar .turn-words {
+      flex-basis: calc(100% - 60px);
+    }
+
+    .turn-buttons {
+      flex: 1;
+      justify-content: end;
+    }
+  }
+}
+
+/* Its drop of glass in the talk: who is at it, and what that means for as long as one looks. */
+@layer places {
+  .drop {
+    --round: 999px;
+    position: absolute;
+    top: 10px;
+    right: 14px;
+    z-index: 6;
+    display: flex;
+    align-items: center;
+    height: calc(32px + var(--touch) / 2);
+    padding: 0 12px;
+    color: var(--text-2);
+    font-size: 0.78rem;
+    font-weight: 600;
+    white-space: nowrap;
+    animation: drops-in var(--spring-time) var(--spring) backwards;
+    transition: scale var(--spring-time) var(--spring);
+  }
+
+  .drop:active {
+    scale: 0.94;
+  }
+
+  @keyframes drops-in {
+    from {
+      opacity: 0;
+      scale: 0.6;
+    }
+  }
+
+  .drop-sign {
+    display: grid;
+    place-items: center;
+    width: 14px;
+    margin-inline-start: 8px;
+    color: var(--word, inherit);
+  }
+
+  .drop-words {
+    display: grid;
+    grid-template-columns: 0fr;
+    color: var(--word, var(--text));
+    opacity: 0;
+    transition:
+      grid-template-columns var(--fold-time) var(--fold),
+      opacity var(--hover-time) ease-out;
+  }
+
+  .drop-words > span {
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .drop[data-tells="true"] .drop-words {
+    grid-template-columns: 1fr;
+    opacity: 1;
+  }
+
+  .drop-words > span::before {
+    content: "";
+    display: inline-block;
+    width: 8px;
+  }
+
+  @media (hover: hover) {
+    .drop:hover .drop-words {
+      grid-template-columns: 1fr;
+      opacity: 1;
+    }
+  }
+
+  @media (width < 900px) {
+    .drop {
+      top: 4px;
+      right: var(--s2);
+    }
+
+    .page:has(> .drop) .page-mood {
+      margin-inline-end: 72px;
+    }
+  }
+}

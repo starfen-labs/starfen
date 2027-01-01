@@ -1,0 +1,240 @@
+/* A time of the day on a ring of that day's sky. Noon is on top, midnight below. */
+@property --around {
+  syntax: "<angle>";
+  inherits: true;
+  initial-value: 180deg;
+}
+
+@property --over {
+  syntax: "<angle>";
+  inherits: true;
+  initial-value: 0deg;
+}
+
+@property --hour-light {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #49eaf2;
+}
+
+@layer places {
+  .sky-clock {
+    --size: 176px;
+    --band: 17px;
+    --bead: 27px;
+    position: relative;
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: var(--size);
+    height: var(--size);
+    user-select: none;
+    transition:
+      --around var(--glide-time) var(--glide),
+      --over var(--glide-time) var(--glide),
+      --hour-light var(--glide-time) ease-out;
+  }
+
+  .sky-clock > * {
+    grid-area: 1 / 1;
+  }
+
+  /* It goes to a click softly, and then stays with the pointer. */
+  .sky-clock[data-held="pressed"] {
+    transition-duration: var(--quick-time);
+  }
+
+  .sky-clock[data-held="pulled"] {
+    transition-duration: 0s, var(--glide-time), var(--glide-time);
+  }
+
+  /* The light of that hour, on the glass inside of the ring. */
+  .sky-glow {
+    width: calc(100% - 2 * var(--band));
+    height: calc(100% - 2 * var(--band));
+    border-radius: 50%;
+    background: radial-gradient(closest-side, color-mix(in srgb, var(--hour-light) 24%, transparent), transparent);
+  }
+
+  /* The band. What is over today is hardly there any more: from midnight to the first time that is left. */
+  .sky-ring {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    border-radius: 50%;
+    background:
+      radial-gradient(closest-side, transparent calc(100% - 1.4px), rgb(255 255 255 / 0.3)),
+      conic-gradient(
+        #5fd8f0 0%, #96eaf0 11.67%, #fbefc4 16.67%, #ffc976 20.83%, #ff9e7a 25%, #f07dbe 29.17%, #7c68e6 35%, #2c2275 41.67%,
+        #17123f 50%, #1e1758 62.5%, #5b44b8 70.83%, #f284bc 76.25%, #ffc36b 80.42%, #fbefc4 84.58%, #96eaf0 90%, #5fd8f0 100%
+      );
+    mask:
+      radial-gradient(closest-side, transparent calc(100% - var(--band) - 0.5px), #000 calc(100% - var(--band) + 0.5px)),
+      conic-gradient(from 180deg, rgb(0 0 0 / var(--faint)) var(--over), #000 var(--over));
+    mask-composite: intersect;
+  }
+
+  .sky-ring i {
+    position: absolute;
+    top: calc(50% - var(--wide) / 2);
+    left: calc(50% - var(--wide) / 2);
+    width: var(--wide);
+    height: var(--wide);
+    border-radius: 50%;
+    background: rgb(255 255 255 / 0.85);
+    transform: rotate(var(--at)) translateY(var(--aside));
+  }
+
+  .sky-hours {
+    position: relative;
+    width: calc(100% - 2 * var(--band) - 8px);
+    height: calc(100% - 2 * var(--band) - 8px);
+    color: var(--text-3);
+    font-family: var(--sf-font-rounded);
+    font-size: 0.6rem;
+    font-weight: 600;
+    pointer-events: none;
+  }
+
+  .sky-hours span {
+    position: absolute;
+    display: grid;
+    place-items: center;
+    width: 14px;
+    height: 14px;
+  }
+
+  .sky-hours span:nth-child(1) {
+    top: 0;
+    left: calc(50% - 7px);
+  }
+
+  .sky-hours span:nth-child(2) {
+    top: calc(50% - 7px);
+    right: 0;
+  }
+
+  .sky-hours span:nth-child(3) {
+    bottom: 0;
+    left: calc(50% - 7px);
+  }
+
+  .sky-hours span:nth-child(4) {
+    top: calc(50% - 7px);
+    left: 0;
+  }
+
+  /* The sun, and the moon under it. It goes along the ring, and stays upright. */
+  .sky-sun {
+    position: relative;
+    width: var(--bead);
+    height: var(--bead);
+    border-radius: 50%;
+    box-shadow:
+      0 0 14px color-mix(in srgb, color-mix(in srgb, var(--ember) calc(100% * var(--sunny)), var(--violet)) 70%, transparent),
+      0 1.5px 4px rgb(0 0 0 / 0.24);
+    transform: rotate(var(--around)) translateY(calc((var(--band) - var(--size)) / 2)) rotate(calc(-1 * var(--around)));
+    transition: scale var(--quick-time) var(--quick);
+    pointer-events: none;
+  }
+
+  .sky-clock[data-held] .sky-sun {
+    scale: 1.14;
+  }
+
+  .sky-sun i {
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+  }
+
+  .sky-moon {
+    background:
+      radial-gradient(circle at 24% 38%, transparent 49%, rgb(110 98 201 / 0.32) 51%),
+      radial-gradient(circle at 40% 35%, #e9e6ff, #b7b0f2 70%);
+  }
+
+  .sky-day {
+    background: radial-gradient(circle at 42% 38%, #fff6dc, #ffc34f 62%);
+    opacity: var(--sunny);
+  }
+
+  .sky-low {
+    background: radial-gradient(circle at 42% 38%, #ffe2c4, #ff7e5c 62%);
+    opacity: var(--low);
+  }
+
+  .sky-sun::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / 0.9);
+  }
+
+  /* Only the band takes the pointer, and a finger's width on both sides of it. */
+  .sky-pull {
+    width: 192px;
+    height: 192px;
+    margin: -8px;
+    border-radius: 50%;
+    clip-path: path(evenodd, "M96 0a96 96 0 1 1 0 192a96 96 0 1 1 0-192zM96 36a60 60 0 1 0 0 120a60 60 0 1 0 0-120z");
+    cursor: grab;
+    touch-action: none;
+  }
+
+  .sky-clock[data-held] .sky-pull {
+    cursor: grabbing;
+  }
+
+  .sky-pull:focus-visible {
+    outline: none;
+  }
+
+  .sky-clock:has(.sky-pull:focus-visible) .sky-sun::after {
+    inset: -3px;
+    box-shadow: 0 0 0 2px var(--sf-text-glacier);
+  }
+
+  /* The digits. The field under them only takes the keys, and brings up the numbers on a phone. */
+  .sky-digits {
+    position: relative;
+    display: flex;
+    align-items: center;
+    font-family: var(--sf-font-rounded);
+    font-size: 1.75rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.2;
+    cursor: pointer;
+  }
+
+  .sky-digits i {
+    color: var(--text-3);
+    font-style: normal;
+    translate: 0 -2px;
+  }
+
+  .sky-digits span {
+    padding: 1px 3px;
+    border-radius: 9px;
+    transition:
+      color var(--hover-time) ease-out,
+      background-color var(--hover-time) ease-out;
+  }
+
+  .sky-digits span[data-typed="true"] {
+    background: color-mix(in srgb, var(--violet) 28%, transparent);
+    color: var(--word-violet);
+  }
+
+  .sky-digits input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    border: 0;
+    opacity: 0;
+    font-size: 16px;
+    cursor: pointer;
+  }
+}
