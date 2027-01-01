@@ -1,0 +1,575 @@
+@layer parts {
+  /* The stage for what lies over the page: the sky's own colour dims what is behind it. */
+  .panel {
+    width: 100%;
+    max-width: none;
+    height: 100%;
+    max-height: none;
+    margin: 0;
+    /* Wherever it was opened from, only the screen's own edge and the keys are below it. */
+    --edge-bottom: max(env(safe-area-inset-bottom, 0px), var(--keys));
+    padding: var(--s4) var(--s4) calc(var(--s4) + var(--keys));
+    border: 0;
+    background: none;
+    color: inherit;
+    display: grid;
+    place-items: center;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+
+  .panel.top {
+    align-items: start;
+    padding-top: min(96px, 12vh);
+  }
+
+  .panel::backdrop {
+    background: color-mix(in srgb, var(--sky-base) 55%, transparent);
+    backdrop-filter: blur(3px);
+    animation: dims 200ms ease-out backwards;
+  }
+
+  .panel .panel-card {
+    --round: 26px;
+    width: min(var(--wide), 100%);
+    max-height: 100%;
+    overflow: auto;
+    overscroll-behavior: contain;
+    animation: comes-out var(--quick-time) var(--quick) backwards;
+    --lies: 0 24px 70px -20px var(--shadow);
+  }
+
+  @keyframes dims {
+    from {
+      opacity: 0;
+    }
+  }
+
+  @keyframes comes-out {
+    from {
+      opacity: 0;
+      scale: 0.97;
+    }
+  }
+
+  /* On a phone a sheet can be pulled down, which this line at its top says. */
+  .grip {
+    display: none;
+  }
+
+  /* On a phone it is a sheet that comes up from the bottom. It floats a little way off the edges, and over
+     the keyboard, with what the phone keeps for its own line inside. */
+  @media (width < 640px) {
+    .panel,
+    .panel.top {
+      align-items: end;
+      padding: var(--s3) 0 0;
+    }
+
+    /* What gets the keys while the sheet is on its way must not pull it up at once. */
+    .panel,
+    .menu {
+      --afloat: 8px;
+      --own-line: max(env(safe-area-inset-bottom, 0px) - 14px, 0px);
+      overflow: clip;
+    }
+
+    .panel .panel-card {
+      --round: 32px;
+      width: calc(100% - 2 * var(--afloat));
+      margin: 0 var(--afloat) max(var(--afloat), var(--keys));
+      animation: comes-up var(--glide-time) var(--glide) backwards;
+      max-height: calc(100% - var(--edge-top) - var(--afloat) - max(var(--afloat), var(--keys)));
+      padding-bottom: var(--own-line);
+    }
+
+    :root[data-keys="up"] .panel {
+      --own-line: 0px;
+    }
+
+    @keyframes comes-up {
+      from {
+        translate: 0 calc(100% + 24px);
+      }
+    }
+
+    .panel::backdrop,
+    .menu::backdrop {
+      opacity: calc(1 - 0.75 * var(--pulled, 0));
+    }
+
+    .panel-card,
+    .menu-list {
+      transition: translate var(--glide-time) var(--glide);
+    }
+
+    [data-pulled] > :is(.panel-card, .menu-list) {
+      transition: none;
+    }
+
+    .grip {
+      position: absolute;
+      top: 6px;
+      left: 50%;
+      z-index: 2;
+      display: block;
+      width: 36px;
+      height: 4px;
+      margin-left: -18px;
+      border-radius: 2px;
+      background: color-mix(in srgb, var(--sf-fg) 26%, transparent);
+    }
+  }
+}
+
+@layer parts {
+  .notes {
+    position: fixed;
+    inset: auto 0 max(var(--keys) + var(--foot, 0px) + var(--s3), var(--s5) + var(--edge-bottom)) var(--side, 0);
+    z-index: 60;
+    display: grid;
+    justify-items: center;
+    gap: var(--s2);
+    padding: 0 var(--s4);
+    pointer-events: none;
+  }
+
+  .note {
+    --round: 19px;
+    display: flex;
+    align-items: center;
+    gap: var(--s3);
+    max-width: min(560px, 100%);
+    min-height: 38px;
+    padding: 6px 8px 6px 16px;
+    font-size: 0.8125rem;
+    pointer-events: auto;
+    animation: comes-up-a-little var(--spring-time) var(--spring) backwards;
+  }
+
+  .note.wrong {
+    color: var(--word-ember);
+  }
+
+  .note > span {
+    min-width: 0;
+    padding-inline-end: 8px;
+    overflow-wrap: anywhere;
+  }
+
+  /* The way back, for as long as its ring runs. */
+  .undo {
+    gap: 6px;
+    background: color-mix(in srgb, var(--violet) 18%, transparent);
+    color: var(--word-violet);
+  }
+
+  .runs-out {
+    width: 13px;
+    height: 13px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.5;
+    rotate: -90deg;
+  }
+
+  .runs-out circle:first-child {
+    opacity: 0.28;
+  }
+
+  /* Time itself runs evenly, so this is the one thing that does. */
+  .runs-out circle:last-child {
+    stroke-dasharray: 1;
+    stroke-dashoffset: 1;
+    animation: runs-out var(--lasts) linear backwards;
+  }
+
+  @media (hover: hover) {
+    .notes:has(.note:hover) .runs-out circle:last-child {
+      animation-play-state: paused;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .runs-out circle:last-child {
+      stroke-dashoffset: 0;
+      animation: none;
+    }
+  }
+
+  @keyframes runs-out {
+    from {
+      stroke-dashoffset: 0;
+    }
+  }
+
+  @keyframes comes-up-a-little {
+    from {
+      opacity: 0;
+      translate: 0 14px;
+    }
+  }
+}
+
+/* A menu: a small plate of glass beside what was pressed. Nothing dims behind it. */
+@layer parts {
+  .menu {
+    width: 100%;
+    max-width: none;
+    height: 100%;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    overflow: hidden;
+  }
+
+  .menu::backdrop {
+    background: none;
+  }
+
+  /* It holds the keys itself until one of its parts is chosen, and nothing lights up around the window. */
+  .panel:focus-visible {
+    outline: none;
+  }
+
+  .menu-list {
+    --round: 14px;
+    position: fixed;
+    top: var(--y, 8px);
+    left: var(--x, 8px);
+    display: grid;
+    min-width: 200px;
+    max-width: min(320px, calc(100vw - 16px));
+    max-height: calc(100vh - 16px);
+    padding: 5px;
+    overflow-y: auto;
+    --lies: 0 18px 50px -18px var(--shadow);
+    transform-origin: var(--from, 50%) 0;
+    animation: flows-out var(--spring-time) var(--spring) backwards;
+  }
+
+  .menu-list[data-grows="up"] {
+    transform-origin: var(--from, 50%) 100%;
+  }
+
+  /* It flows out of what was pressed: a drop at first, and then as wide as its words. */
+  @keyframes flows-out {
+    from {
+      opacity: 0;
+      scale: 0.42 0.2;
+      border-radius: 60px;
+    }
+
+    35% {
+      opacity: 1;
+    }
+  }
+
+  .menu-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: calc(30px + var(--touch));
+    padding: 0 10px;
+    border-radius: 9px;
+    font-size: 0.8125rem;
+    text-align: start;
+    white-space: nowrap;
+  }
+
+  .menu-row:focus-visible {
+    background: var(--chosen);
+    outline: none;
+  }
+
+  @media (hover: hover) {
+    .menu-row:hover {
+      background: var(--chosen);
+      outline: none;
+    }
+  }
+
+  .menu-row svg {
+    color: var(--text-2);
+  }
+
+  .menu-names {
+    display: grid;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .menu-about {
+    padding-bottom: 1px;
+    color: var(--text-3);
+    font-size: 0.72rem;
+    line-height: 1.35;
+    text-wrap: pretty;
+    white-space: normal;
+  }
+
+  .menu-row:has(.menu-about) {
+    padding-block: 7px;
+  }
+
+  /* A value is chosen beside its row, on a phone too: a plate no longer than the hand reaches, which scrolls. */
+  .menu[data-pops] .menu-list {
+    min-width: min(248px, calc(100vw - 32px));
+    max-width: min(340px, calc(100vw - 32px));
+    max-height: var(--room, 60vh);
+    overscroll-behavior: contain;
+  }
+
+  .menu[data-pops] .tick {
+    color: var(--sf-text-violet);
+  }
+
+  .menu-row .tick.off {
+    visibility: hidden;
+  }
+
+  .menu-row.danger,
+  .menu-row.danger svg {
+    color: var(--word-flare);
+  }
+
+  .menu-label {
+    padding: 7px 10px 3px;
+    color: var(--text-3);
+    font-size: 0.6875rem;
+    font-weight: 600;
+  }
+
+  .menu-list .hairline {
+    margin: 4px 10px;
+  }
+
+  /* On a phone it is a sheet at the bottom, with rows a thumb can't miss. */
+  @media (width < 640px) {
+    .menu:not([data-pops])::backdrop {
+      background: color-mix(in srgb, var(--sky-base) 45%, transparent);
+      animation: dims 200ms ease-out backwards;
+    }
+
+    .menu[data-pops] .menu-list {
+      --round: 24px;
+      padding: 6px;
+    }
+
+    .menu[data-pops] .menu-row {
+      min-height: 46px;
+      padding-inline: 12px;
+      border-radius: 18px;
+    }
+
+    .menu-about {
+      font-size: 0.8rem;
+    }
+
+    .menu:not([data-pops]) .menu-list {
+      --round: 32px;
+      inset: auto 0 0;
+      max-width: none;
+      max-height: calc(100vh - 64px);
+      margin: 0 var(--afloat) var(--afloat);
+      padding: var(--s2) var(--s2) calc(var(--s2) + var(--own-line));
+      animation: comes-up var(--glide-time) var(--glide) backwards;
+    }
+
+    .menu-row {
+      min-height: 48px;
+      padding: 0 var(--s4);
+      border-radius: 24px;
+      font-size: 1rem;
+    }
+
+    .menu-row svg {
+      width: 20px;
+      height: 20px;
+    }
+  }
+}
+
+/* A small sheet that asks one thing: a title, a field or a line of words, and its buttons. */
+@layer parts {
+  .ask-sheet {
+    display: grid;
+    gap: var(--s3);
+    padding: var(--s5);
+  }
+
+  .ask-sheet h2 {
+    font-size: 1.0625rem;
+    letter-spacing: -0.01em;
+  }
+
+  .ask-sheet p {
+    color: var(--text-2);
+    font-size: 0.8125rem;
+  }
+
+  .ask-buttons {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--s2);
+    padding-top: var(--s2);
+  }
+
+  @media (width < 640px) {
+    .ask-buttons {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+    }
+
+    .ask-buttons .button {
+      --tall: 44px;
+      font-size: 0.9375rem;
+    }
+
+    .ask-buttons .button:only-child {
+      grid-column: 1 / -1;
+    }
+  }
+}
+
+/* What was closed goes out of sight on a stage of its own. Only that moves, and nothing in it. */
+@layer moods {
+  [data-leaves] {
+    pointer-events: none;
+  }
+
+  [data-leaves] * {
+    animation: none;
+    transition: none;
+  }
+
+  [data-leaves]::backdrop {
+    animation: clears var(--quick-time) var(--quick) forwards;
+  }
+
+  .panel[data-leaves] .panel-card,
+  .menu[data-leaves] .menu-list {
+    animation: goes-out var(--quick-time) var(--quick) forwards;
+  }
+
+  /* What stands there has come. It doesn't again when a phone is turned, and another way to come counts then. */
+  .panel[data-stands]:not([data-leaves]) .panel-card,
+  .menu[data-stands]:not([data-leaves]) .menu-list {
+    animation: none;
+  }
+
+  /* A part of the page itself, where it stood last. */
+  .leaving {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    overflow: visible;
+  }
+
+  .leaving:not([popover]) {
+    position: absolute;
+  }
+
+  /* A picture between its small one and its large one, over everything. */
+  .flying {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    overflow: visible;
+    pointer-events: none;
+  }
+
+  .flying img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .leaving > .swapped {
+    animation: clears 160ms ease-out forwards;
+  }
+
+  .leaving > .note {
+    animation: sinks var(--quick-time) var(--quick) forwards;
+  }
+
+  @keyframes sinks {
+    to {
+      opacity: 0;
+      scale: 0.97;
+      translate: 0 8px;
+    }
+  }
+
+  @keyframes clears {
+    to {
+      opacity: 0;
+    }
+  }
+
+  @keyframes goes-out {
+    to {
+      opacity: 0;
+      scale: 0.96;
+    }
+  }
+
+  /* One that belongs to a part of the page comes out of that, and goes back into it whole. */
+  @media (width >= 640px) {
+    .panel[data-from] .panel-card {
+      animation: comes-from var(--glide-time) var(--glide) backwards;
+    }
+
+    .panel[data-leaves][data-from] .panel-card {
+      animation: goes-into var(--glide-time) var(--glide) forwards;
+    }
+
+    @keyframes comes-from {
+      from {
+        translate: var(--from-x) var(--from-y);
+        scale: var(--from-scale);
+        opacity: 0;
+      }
+
+      25% {
+        opacity: 1;
+      }
+    }
+
+    @keyframes goes-into {
+      30% {
+        opacity: 1;
+      }
+
+      to {
+        translate: var(--from-x) var(--from-y);
+        scale: var(--from-scale);
+        opacity: 0;
+      }
+    }
+  }
+
+  @media (width < 640px) {
+    .panel[data-leaves]:not(.search) .panel-card,
+    .menu[data-leaves]:not([data-pops]) .menu-list {
+      animation: goes-down var(--glide-time) var(--glide) forwards;
+    }
+
+    @keyframes goes-down {
+      to {
+        translate: 0 calc(100% + 24px);
+      }
+    }
+  }
+}

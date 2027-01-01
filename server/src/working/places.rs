@@ -3,7 +3,6 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    env,
     fs::{self, DirEntry, Metadata},
     iter,
     os::unix::fs::MetadataExt,
@@ -20,47 +19,47 @@ use crate::{
     store::Page,
 };
 
-/// What's blocked until the user decides about it: where people have their keys. The files that
-/// agents sign in with come on top.
+/// What's blocked in the user's home folder, and no setting opens it: where people have their keys.
+/// The files that agents sign in with come on top.
 const KEYS: [&str; 12] = [
-    "~/.ssh",
-    "~/.gnupg",
-    "~/.aws",
-    "~/.azure",
-    "~/.kube",
-    "~/.docker/config.json",
-    "~/.config/gcloud",
-    "~/.config/gh",
-    "~/.config/anthropic",
-    "~/.netrc",
-    "~/.git-credentials",
-    "~/.npmrc",
+    ".ssh",
+    ".gnupg",
+    ".aws",
+    ".azure",
+    ".kube",
+    ".docker/config.json",
+    ".config/gcloud",
+    ".config/gh",
+    ".config/anthropic",
+    ".netrc",
+    ".git-credentials",
+    ".npmrc",
 ];
 
 /// The same for what other programs keep, such as browsers, mail, and messages. First on a Mac, and
 /// then elsewhere.
 const APPS: [&[&str]; 2] = [
     &[
-        "~/Library/Keychains",
-        "~/Library/Application Support",
-        "~/Library/Containers",
-        "~/Library/Group Containers",
-        "~/Library/Caches",
-        "~/Library/Cookies",
-        "~/Library/HTTPStorages",
-        "~/Library/WebKit",
-        "~/Library/Mail",
-        "~/Library/Messages",
-        "~/Library/Safari",
+        "Library/Keychains",
+        "Library/Application Support",
+        "Library/Containers",
+        "Library/Group Containers",
+        "Library/Caches",
+        "Library/Cookies",
+        "Library/HTTPStorages",
+        "Library/WebKit",
+        "Library/Mail",
+        "Library/Messages",
+        "Library/Safari",
     ],
     &[
-        "~/.local/share/keyrings",
-        "~/.mozilla",
-        "~/.thunderbird",
-        "~/.config/google-chrome",
-        "~/.config/chromium",
-        "~/.var/app",
-        "~/snap",
+        ".local/share/keyrings",
+        ".mozilla",
+        ".thunderbird",
+        ".config/google-chrome",
+        ".config/chromium",
+        ".var/app",
+        "snap",
         "/proc",
     ],
 ];
@@ -136,7 +135,7 @@ pub struct Opened {
 /// What clients can get to right now.
 pub struct Places<'a> {
     working: &'a Working,
-    /// By the paths that the user wrote, so there can be links in them.
+    /// By the paths that they usually have, so there can be links in them.
     blocked: Vec<Place>,
     /// Starfen's own folder.
     own: Option<Place>,
@@ -370,7 +369,7 @@ impl Places<'_> {
         };
         // A client that was only let into some folders gets a key to no more than those.
         let folders = self.narrow(area, &file, folders);
-        let home = env::home_dir().and_then(|home| home.canonicalize().ok());
+        let home = self.working.user.canonicalize().ok();
         let linked = match Linked::around(&file, folders, home.as_deref()) {
             Linked::Folder(folder) if !self.reaches(area, &folder, false) => {
                 Linked::File(file.clone())
@@ -465,28 +464,19 @@ impl Working {
     }
 
     pub fn places(&self) -> Places<'_> {
-        let own = self.agents.iter().filter(|agent| !agent.is_program());
-        let own = own.flat_map(|agent| agent.secrets());
+        let apps = APPS[usize::from(!cfg!(target_os = "macos"))];
+        // A whole path in there, such as `/proc`, stays as it is.
+        let keys = KEYS.iter().chain(apps).map(|one| self.user.join(one));
+        let logins = self.agents.iter().flat_map(|agent| agent.secrets());
         // Every request for a file begins with this, so it only looks what they are. Finding out
         // where they really are takes much longer.
         let there = |place: PathBuf| id(&place).map(|id| (place, id));
         Places {
             working: self,
-            blocked: own.chain(self.blocked()).filter_map(there).collect(),
+            blocked: keys.chain(logins).filter_map(there).collect(),
             own: there(self.home.clone()),
             only: None,
         }
-    }
-
-    /// What nobody gets to see, as the user decided it, or as it is at first.
-    pub(super) fn blocked(&self) -> Vec<PathBuf> {
-        let blocked = self.decisions().blocked.clone();
-        blocked.unwrap_or_else(|| {
-            let apps = APPS[usize::from(!cfg!(target_os = "macos"))];
-            let usual = KEYS.iter().chain(apps).map(|one| expand(one));
-            let logins = self.programs().flat_map(|agent| agent.secrets());
-            usual.chain(logins).collect()
-        })
     }
 
     /// All conversations with agents that are there.

@@ -23,8 +23,8 @@ pub async fn retrieve(
     Json(show(&working, &computers, &tailscale, &network))
 }
 
-/// A merge patch (RFC 7396) of `agents` by ID, `folders`, `at_once`, `shared`, `blocked`,
-/// `time_zone`, `computers`, `tailscale`, or `network`. Nothing changes unless all of it can.
+/// A merge patch (RFC 7396) of `agents` by ID, `folders`, `at_once`, `shared`, `time_zone`,
+/// `computers`, `tailscale`, or `network`. Nothing changes unless all of it can.
 pub async fn update(
     State(working): State<Arc<Working>>,
     State(computers): State<Arc<Computers>>,

@@ -20,7 +20,6 @@ mod pack;
 mod paging;
 mod pairings;
 mod plain;
-mod playground;
 mod protocol;
 mod providers;
 mod responses;
@@ -30,6 +29,7 @@ mod skills;
 mod socket;
 mod states;
 mod uploads;
+mod web;
 mod work;
 mod workspaces;
 
@@ -266,14 +266,9 @@ pub fn routers(
         // back from OpenAI takes a secret that only OpenAI knows.
         .route("/links/{key}/{*path}", get(files::linked))
         .route(providers::CALLBACK, get(providers::signed_in))
-        .route(
-            "/",
-            get(playground::show).layer(middleware::from_fn(pack::answer)),
-        )
-        .route(playground::ASSET_PATHS[0], get(playground::asset))
-        .route(playground::ASSET_PATHS[1], get(playground::asset))
-        .route(playground::ASSET_PATHS[2], get(playground::asset))
-        .route(playground::ASSET_PATHS[3], get(playground::asset))
+        // The web client has this one, and all that nothing else has.
+        .route("/", get(web::show))
+        .layer(middleware::from_fn(web::or_page))
         .layer(middleware::from_fn(protocol::tell))
         .with_state(app);
     let network = middleware::from_fn_with_state(keys.clone(), gate::check);

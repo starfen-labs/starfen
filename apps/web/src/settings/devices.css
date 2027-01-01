@@ -1,0 +1,241 @@
+@layer places {
+  .page-title.with-button {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    justify-content: space-between;
+    gap: var(--s3);
+  }
+
+  /* The computer is the large window in the middle. The others take the room around it. */
+  .wall {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    grid-auto-flow: dense;
+    gap: var(--s3);
+    margin-top: var(--s4);
+  }
+
+  .window-pane {
+    --round: 22px;
+    display: grid;
+    align-content: center;
+    justify-items: center;
+    gap: 3px;
+    min-width: 0;
+    min-height: 132px;
+    padding: var(--s4) var(--s3);
+    color: var(--text-2);
+    text-align: center;
+    transition:
+      scale var(--spring-time) var(--spring),
+      opacity var(--hover-time) ease-out;
+  }
+
+  .window-pane > svg {
+    margin-bottom: var(--s2);
+    color: var(--word-glacier);
+    filter: drop-shadow(0 0 14px color-mix(in srgb, var(--glacier) calc(45% * var(--glow)), transparent));
+  }
+
+  @media (hover: hover) {
+    button.window-pane:hover {
+      scale: 1.015;
+    }
+  }
+
+  button.window-pane:active {
+    scale: 0.97;
+  }
+
+  .window-pane.home {
+    grid-column: 1 / -1;
+    min-height: 210px;
+    color: var(--text);
+  }
+
+  .window-pane.home > svg {
+    color: var(--word-green);
+    filter: drop-shadow(0 0 26px color-mix(in srgb, var(--green) calc(50% * var(--glow)), transparent));
+  }
+
+  .window-pane.own > svg {
+    color: var(--word-violet);
+    filter: drop-shadow(0 0 14px color-mix(in srgb, var(--violet) calc(55% * var(--glow)), transparent));
+  }
+
+  .window-pane.away > svg {
+    color: var(--text-3);
+    filter: none;
+  }
+
+  .window-name {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    color: var(--text);
+    font-size: 0.845rem;
+    font-weight: 600;
+    text-wrap: balance;
+  }
+
+  .window-pane.home .window-name {
+    font-size: 1.125rem;
+    letter-spacing: -0.01em;
+  }
+
+  .window-note {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text-3);
+    font-size: 0.75rem;
+  }
+
+  @container page (width >= 620px) {
+    .wall {
+      grid-template-columns: 1fr 1.7fr 1fr;
+    }
+
+    .window-pane.home {
+      grid-area: 1 / 2 / span 2 / 3;
+      min-height: 290px;
+    }
+  }
+
+  .device-sheet,
+  .device-says {
+    justify-items: center;
+    text-align: center;
+  }
+
+  .device-says {
+    display: grid;
+    gap: var(--s3);
+    justify-self: stretch;
+  }
+
+  .device-sheet .ask-buttons {
+    justify-self: stretch;
+    justify-content: center;
+  }
+
+  .device-sheet .leave {
+    color: var(--word-flare);
+  }
+
+  .device-sign {
+    color: var(--word-glacier);
+  }
+
+  .device-facts {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    justify-self: stretch;
+    gap: var(--s2) var(--s5);
+    margin: 0;
+    padding: var(--s3) var(--s4);
+    border-radius: 14px;
+    background: var(--well);
+    font-size: 0.8125rem;
+    text-align: start;
+  }
+
+  .device-facts dt {
+    color: var(--text-3);
+  }
+
+  .device-facts dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+    text-align: end;
+  }
+
+  .qr {
+    display: grid;
+    width: 156px;
+    height: 156px;
+    padding: 6px;
+    border-radius: 18px;
+    background: #fff;
+    transition: opacity var(--hover-time) ease-out;
+  }
+
+  .qr svg {
+    width: 100%;
+    fill: #0b0d18;
+  }
+
+  .code-words {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--s2);
+    min-height: calc(26px + var(--touch));
+    padding: 0 var(--s3);
+    border-radius: 999px;
+    color: var(--sf-text-glacier);
+    font-family: var(--sf-font-mono);
+    font-size: 0.875rem;
+    font-weight: 600;
+    white-space: nowrap;
+    transition: opacity var(--hover-time) ease-out;
+  }
+
+  @media (hover: hover) {
+    .code-words:hover {
+      background: var(--hovered);
+    }
+  }
+
+  /* What is shown while a new code is on its way counts no more. */
+  .qr[data-new] svg,
+  .code-words[data-new] {
+    opacity: 0.25;
+  }
+
+  .only-here {
+    max-width: 30ch;
+    text-wrap: pretty;
+  }
+
+  /* The three ways in, with a plate that slides under the chosen one. */
+  .ways {
+    --row: calc(46px + var(--touch) / 2);
+    position: relative;
+    display: grid;
+    justify-self: stretch;
+    padding: 4px;
+    border-radius: 16px;
+    background: var(--well);
+  }
+
+  .ways::before {
+    content: "";
+    position: absolute;
+    inset: 4px 4px auto;
+    height: var(--row);
+    border-radius: 12px;
+    background: var(--chosen);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--violet) 55%, transparent);
+    translate: 0 calc(var(--at) * var(--row));
+    transition: translate var(--glide-time) var(--glide);
+  }
+
+  .ways button {
+    position: relative;
+    display: grid;
+    align-content: center;
+    height: var(--row);
+    padding: 0 var(--s3);
+    text-align: start;
+  }
+
+  .ways b {
+    font-size: 0.8125rem;
+    font-weight: 600;
+  }
+
+  .ways span {
+    color: var(--text-3);
+    font-size: 0.72rem;
+  }
+}

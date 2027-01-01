@@ -116,7 +116,7 @@ async fn a_file_can_be_older_than_the_dates_of_http() {
     }
 }
 
-/// Both take a key. Without it, a browser gets the page, and that says nothing about the file.
+/// Both take a key. Without it, a browser is led to the page, and that says nothing about the file.
 #[tokio::test]
 async fn without_a_key_there_is_only_the_page() {
     let server = Server::start();
@@ -135,17 +135,22 @@ async fn without_a_key_there_is_only_the_page() {
         "/host",
         "/shared/",
     ] {
-        let (status, headers, page) = server.file("GET", path, &[BROWSER]).await;
-        assert_eq!(status, StatusCode::OK, "{path}");
-        assert!(page.contains("<title>Starfen</title>"), "{path}");
+        let (status, headers, _) = server.file("GET", path, &[BROWSER]).await;
+        assert_eq!(status, StatusCode::TEMPORARY_REDIRECT, "{path}");
+        let leads = headers["location"].to_str().unwrap();
+        assert!(leads.ends_with(path) && leads.len() > path.len(), "{leads}");
+        let (status, headers, page) = server.file("GET", leads, &[BROWSER]).await;
+        assert_eq!(status, StatusCode::OK, "{leads}");
+        assert!(page.contains("<title>Starfen</title>"), "{leads}");
         assert_eq!(headers["cross-origin-opener-policy"], "same-origin");
     }
     // The key isn't at `localhost`, where pages of agents are.
     let apart = [BROWSER, ("host", "localhost:7827")];
-    let (status, headers, _) = server.file("GET", &there, &apart).await;
+    let (_, headers, _) = server.file("GET", &there, &apart).await;
+    let page = headers["location"].to_str().unwrap();
+    let (status, headers, _) = server.file("GET", page, &apart).await;
     assert_eq!(status, StatusCode::TEMPORARY_REDIRECT);
-    let expected = format!("http://127.0.0.1:7827{there}");
-    assert_eq!(headers["location"], expected);
+    assert_eq!(headers["location"], format!("http://127.0.0.1:7827{page}"));
 }
 
 #[tokio::test]
@@ -156,6 +161,7 @@ async fn files_change_only_where_agents_work() {
     let at = |path: &str| format!("{garden}/{path}");
     let (old, new) = (("if-match", "\"1\""), ("if-none-match", "*"));
     let page = at("a%20site/index.html");
+    let idea = &scenario()["files.new"];
     check(
         &server,
         &[
@@ -164,9 +170,9 @@ async fn files_change_only_where_agents_work() {
             ("DELETE", &at("a%20site"), NONE, 409),
             ("MKCOL", &at("a%20site"), NONE, 405),
             ("MKCOL", &at("notes"), NONE, 201),
-            ("PUT", &at("notes/idea.md"), new, 201),
-            ("PUT", &at("notes/idea.md"), NONE, 204),
-            ("PUT", &at("nowhere/idea.md"), NONE, 409),
+            ("PUT", &at(&format!("notes/{idea}")), new, 201),
+            ("PUT", &at(&format!("notes/{idea}")), NONE, 204),
+            ("PUT", &at(&format!("nowhere/{idea}")), NONE, 409),
             ("DELETE", &page, NONE, 204),
             // Everywhere else, it's only for looking. That's also where this link leads.
             ("GET", &at(&scenario()["files.link"]), NONE, 200),
@@ -340,7 +346,9 @@ async fn a_shared_folder_that_is_not_there_says_why() {
     fs::set_permissions(&trip, Permissions::from_mode(0o000)).unwrap();
     hears(403, "This computer doesn't let Starfen do that here.").await;
     fs::set_permissions(&trip, Permissions::from_mode(0o755)).unwrap();
-    set(&server, json!({ "blocked": [trip] })).await;
+    let keys = server.user.path().join(".ssh");
+    fs::create_dir(&keys).unwrap();
+    set(&server, json!({ "shared": keys })).await;
     hears(404, "The shared folder is blocked").await;
 }
 
@@ -404,51 +412,33 @@ async fn nobody_gets_out_of_a_shared_folder() {
     }
 }
 
+/// Also not if the user shares all that they have, or an agent works right around it.
 #[tokio::test]
 async fn nobody_gets_to_what_is_blocked() {
     let server = Server::start();
-    let (dir, home) = home(&server).await;
-    let usual = server.get("/v1/machine").await.1["blocked"].clone();
-    let usual = usual.as_array().unwrap();
-    assert!(
-        usual
-            .iter()
-            .any(|one| one.as_str().unwrap().ends_with("/.ssh"))
-    );
-    assert!(usual.contains(&json!(server.dir.path().join("claude/.credentials.json"))));
+    let user = server.user.path().canonicalize().unwrap();
+    let settings = user.join(".config");
+    fs::create_dir_all(settings.join("gh/old")).unwrap();
+    fs::write(settings.join(filled("gh/old/{files.secret}")), "key").unwrap();
+    fs::write(settings.join("index.html"), "<h1>Settings</h1>").unwrap();
+    symlink(settings.join("gh"), settings.join("way")).unwrap();
+    let body = json!({ "metadata": { "agent": "claude-code", "workspace": settings } });
+    let (status, body) = server.post("/v1/conversations", body).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    set(&server, json!({ "shared": user })).await;
 
-    let garden = dir.path().canonicalize().unwrap().join("garden");
-    fs::create_dir_all(garden.join("more/Keys/old")).unwrap();
-    fs::write(garden.join(filled("more/Keys/old/{files.secret}")), "key").unwrap();
-    symlink(garden.join("more/Keys"), garden.join("way")).unwrap();
-    let link = link(
-        &server,
-        &format!(
-            "{home}/garden/more/Keys/old/{}",
-            &scenario()["files.secret"]
-        ),
-    )
-    .await;
-    set(
-        &server,
-        json!({ "blocked": [garden.join("more/Keys")], "shared": garden }),
-    )
-    .await;
+    let host = format!("/host{}", settings.display());
+    let secret = &scenario()["files.secret"];
+    let linked = link(&server, &format!("{host}/index.html")).await;
     let mut all = vec![
-        format!(
-            "{home}/garden/more/Keys/old/{}",
-            &scenario()["files.secret"]
-        ),
-        format!("{home}/garden/way/old/{}", &scenario()["files.secret"]),
-        filled("/shared/more/Keys/old/{files.secret}").into(),
-        link,
+        format!("{host}/gh/old/{secret}"),
+        format!("{host}/way/old/{secret}"),
+        format!("/shared/.config/gh/old/{secret}"),
+        linked.replace("index.html", &format!("gh/old/{secret}")),
     ];
     if cfg!(target_os = "macos") {
         // The same file has other names there.
-        all.push(format!(
-            "{home}/garden/more/kEYS/old/{}",
-            &scenario()["files.secret"]
-        ));
+        all.push(format!("{host}/GH/old/{secret}"));
         all.push(all[0].replace("/host/", "/host/System/Volumes/Data/"));
         assert!(Path::new(all.last().unwrap().strip_prefix("/host").unwrap()).is_file());
     }
@@ -456,44 +446,39 @@ async fn nobody_gets_to_what_is_blocked() {
         check(&server, &[("GET", path, NONE, 404)]).await;
     }
     let (_, _, list) = server
-        .file("PROPFIND", "/shared/more", &[server.auth(), DEPTH])
+        .file("PROPFIND", "/shared/.config", &[server.auth(), DEPTH])
         .await;
-    assert!(!list.contains("Keys"), "{list}");
-    let (_, _, list) = server
-        .file("PROPFIND", "/shared/", &[server.auth(), DEPTH])
-        .await;
-    assert!(list.contains("/shared/more/<"), "{list}");
+    assert!(list.contains("/shared/.config/index.html<"), "{list}");
+    assert!(!list.contains("/shared/.config/gh"), "{list}");
     assert!(!list.contains("way"), "a link to it: {list}");
+    let (at, old) = (
+        "/shared/.config/gh",
+        format!("/shared/.config/gh/old/{secret}"),
+    );
     check(
         &server,
         &[
-            ("PROPFIND", "/shared/more/Keys", DEPTH, 404),
-            ("PUT", filled("/shared/more/Keys/{files.new}"), NONE, 409),
-            (
-                "DELETE",
-                filled("/shared/more/Keys/old/{files.secret}"),
-                NONE,
-                409,
-            ),
+            ("PROPFIND", at, DEPTH, 404),
+            ("PUT", &format!("{at}/new"), NONE, 409),
+            ("DELETE", &old, NONE, 409),
             // Somewhere else, it would no longer be blocked.
-            ("MOVE", "/shared/more", ("destination", "/shared/open"), 403),
             (
-                "GET",
-                &format!("{home}/garden/a%20site/index.html"),
-                NONE,
-                200,
+                "MOVE",
+                "/shared/.config",
+                ("destination", "/shared/open"),
+                403,
             ),
+            ("GET", &format!("{host}/index.html"), NONE, 200),
+            ("GET", &linked, NONE, 200),
         ],
     )
     .await;
+    // No setting opens it.
+    set(&server, json!({ "blocked": [] })).await;
+    check(&server, &[("GET", &all[0], NONE, 404)]).await;
 
-    // Starfen's own keys don't come out, whatever the list says.
-    set(
-        &server,
-        json!({ "blocked": [], "shared": server.dir.path() }),
-    )
-    .await;
-    check(&server, &[("GET", &all[0], NONE, 200)]).await;
+    // Starfen's own keys don't come out either.
+    set(&server, json!({ "shared": server.dir.path() })).await;
     fs::write(server.dir.path().join("open.html"), "a code").unwrap();
     let own = server.dir.path().canonicalize().unwrap();
     fs::write(own.join("agents/personal/mcp.json"), "{}").unwrap();
@@ -542,8 +527,6 @@ async fn nobody_gets_to_what_is_blocked() {
         ],
     )
     .await;
-    set(&server, json!({ "blocked": null })).await;
-    assert_eq!(server.get("/v1/machine").await.1["blocked"], json!(usual));
 }
 
 #[tokio::test]

@@ -1,12 +1,13 @@
 //! Tells the program which commit it is built from, so that a build between two releases has a name
 //! of its own. `src/version.rs` makes that name. Away from the repository, nothing is told.
 
-use std::{env, path::Path, process::Command};
+use std::{env, fs, path::Path, process::Command};
 
 fn main() {
+    page();
     println!("cargo:rerun-if-env-changed=STARFEN_VERSION");
     // What the program is made of. A build of the same sources keeps the name that it has.
-    for part in ["build.rs", "Cargo.toml", "src", "playground.html", "icons"] {
+    for part in ["build.rs", "Cargo.toml", "src"] {
         println!("cargo:rerun-if-changed={part}");
     }
     // The whole name, said from outside: for a release that is built before its tag is there.
@@ -68,6 +69,46 @@ fn main() {
 
 fn tell(what: &str, value: &str) {
     println!("cargo:rustc-env=STARFEN_{what}={value}");
+}
+
+/// Writes down the files of the web client for `src/api/web.rs` to carry, as they are in the folder
+/// that `STARFEN_WEB_DIST` names. Without that there are none, and nothing here needs Node.
+fn page() {
+    println!("cargo:rerun-if-env-changed=STARFEN_WEB_DIST");
+    let mut files = Vec::new();
+    let named = env::var("STARFEN_WEB_DIST").ok();
+    if let Some(named) = named.filter(|dir| !dir.is_empty()) {
+        let Ok(dist) = Path::new(&named).canonicalize() else {
+            panic!("STARFEN_WEB_DIST names {named}, and nothing is there. Build the page first.");
+        };
+        println!("cargo:rerun-if-changed={}", dist.display());
+        gather(&dist, &dist, &mut files);
+        files.sort();
+        assert!(
+            files.iter().any(|(name, _)| name == "index.html"),
+            "STARFEN_WEB_DIST names {named}, which has no index.html. Build the page first."
+        );
+    }
+    let mut table = "const FILES: &[(&str, &[u8])] = &[\n".to_owned();
+    for (name, path) in files {
+        table += &format!("    ({name:?}, include_bytes!({path:?})),\n");
+    }
+    table += "];\n";
+    let out = env::var("OUT_DIR").unwrap_or_default();
+    fs::write(Path::new(&out).join("web.rs"), table).expect("the list of the web client's files");
+}
+
+/// Every file below a folder, by its address from there and where it is.
+fn gather(top: &Path, dir: &Path, files: &mut Vec<(String, String)>) {
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            gather(top, &path, files);
+        } else if let Ok(name) = path.strip_prefix(top) {
+            let name = name.to_string_lossy().replace('\\', "/");
+            files.push((name, path.to_string_lossy().into_owned()));
+        }
+    }
 }
 
 /// What git answers, asked in this folder. Nothing if there is no git, or no repository.

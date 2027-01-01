@@ -1,0 +1,528 @@
+/* What the Personal Agent planned: a month beside the day that is picked, and under them each plan. */
+@layer parts {
+  /* The disc of glass under a day that is chosen. */
+  .lit-disc {
+    position: absolute;
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    background:
+      radial-gradient(circle at 78% 82%, color-mix(in srgb, var(--pink) 46%, transparent), transparent 62%),
+      linear-gradient(color-mix(in srgb, var(--violet) 62%, rgb(255 255 255 / 0.14)), color-mix(in srgb, var(--violet) 46%, rgb(20 24 44 / 0.3)));
+    box-shadow:
+      inset 0 0 0 1px rgb(255 255 255 / 0.3),
+      0 0 12px color-mix(in srgb, var(--violet) calc(40% * var(--glow)), transparent);
+    pointer-events: none;
+  }
+
+  :root[data-sky="day"] .lit-disc {
+    background:
+      radial-gradient(circle at 78% 82%, color-mix(in srgb, var(--pink) 40%, transparent), transparent 62%),
+      linear-gradient(color-mix(in srgb, var(--violet) 26%, rgb(255 255 255 / 0.72)), color-mix(in srgb, var(--violet) 46%, rgb(255 255 255 / 0.4)));
+    box-shadow:
+      inset 0 0 0 1px rgb(255 255 255 / 0.9),
+      0 1px 8px color-mix(in srgb, var(--violet) 42%, transparent);
+  }
+}
+
+@layer places {
+  .plans-title {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--s3);
+  }
+
+  .calendar {
+    display: grid;
+    grid-template-columns: 300px minmax(0, 1fr);
+    gap: 14px;
+  }
+
+  .month-sheet {
+    --cell: calc(38px + var(--touch));
+    --under: 9px;
+    --round: 18px;
+    padding: 11px var(--s3);
+  }
+
+  @container page (width < 600px) {
+    .calendar {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+
+  /* The month. Its disc lies under the numbers, in the cell of the day that is chosen. */
+  .month-head {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    height: calc(30px + var(--touch));
+    padding-inline-start: 10px;
+  }
+
+  .month-name {
+    flex: 1;
+    min-width: 0;
+    font-size: 0.875rem;
+    font-weight: 600;
+    letter-spacing: -0.012em;
+    white-space: nowrap;
+  }
+
+  .month-turn {
+    display: grid;
+    place-items: center;
+    width: calc(26px + var(--touch));
+    height: calc(26px + var(--touch));
+    border-radius: 50%;
+    color: var(--text-2);
+    transition:
+      scale var(--spring-time) var(--spring),
+      background-color var(--hover-time) ease-out;
+  }
+
+  .month-turn:active {
+    scale: 0.9;
+  }
+
+  .month-turn:disabled {
+    opacity: 0.3;
+  }
+
+  @media (hover: hover) {
+    .month-turn:not(:disabled):hover {
+      background: color-mix(in srgb, var(--sf-fg) 8%, transparent);
+    }
+  }
+
+  .month-week {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    align-items: center;
+    height: 22px;
+    color: var(--text-3);
+    font-size: 0.66rem;
+    font-weight: 600;
+    text-align: center;
+  }
+
+  .month-days {
+    position: relative;
+  }
+
+  .month-days > .lit-disc {
+    top: calc((var(--cell) - var(--under, 0px) - 26px) / 2 + var(--row) * var(--cell));
+    left: calc((var(--column) + 0.5) * 100% / 7 - 13px);
+    transition:
+      top var(--spring-time) var(--spring),
+      left var(--spring-time) var(--spring);
+  }
+
+  .month-numbers {
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    grid-auto-rows: var(--cell);
+  }
+
+  .month-numbers button {
+    display: grid;
+    grid-template-rows: calc(var(--cell) - var(--under, 0px)) var(--under, 0);
+    justify-items: center;
+    border-radius: 12px;
+    transition: scale var(--spring-time) var(--spring);
+  }
+
+  .month-numbers button:active,
+  .week-row button:active {
+    scale: 0.88;
+  }
+
+  .month-numbers button[data-faint="true"] {
+    opacity: 0.45;
+  }
+
+  .month-numbers button:disabled {
+    opacity: 0.3;
+  }
+
+  .day-number {
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 100%;
+    font-family: var(--sf-font-rounded);
+    font-size: 0.8125rem;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    transition: color var(--hover-time) ease-out;
+  }
+
+  .month-numbers button[aria-current="date"] .day-number {
+    color: var(--sf-text-violet);
+    font-weight: 700;
+  }
+
+  .month-numbers button[aria-pressed="true"] .day-number,
+  .week-row button[aria-pressed="true"] .day-number {
+    color: var(--word-violet);
+    font-weight: 700;
+  }
+
+  .day-marks {
+    display: flex;
+    gap: 2.5px;
+    height: 4px;
+  }
+
+  .day-marks i {
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--sf-fg) 32%, transparent);
+  }
+
+  .day-marks i[data-coming="true"] {
+    background: var(--green);
+  }
+
+  /* The day that is picked stands beside the month, as high as that. A long one scrolls there. */
+  .day-sheet {
+    --round: 18px;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    padding: 10px 14px 0;
+    contain: size;
+  }
+
+  .day-head {
+    display: flex;
+    flex: none;
+    align-items: baseline;
+    gap: var(--s2);
+    min-height: 32px;
+    white-space: nowrap;
+  }
+
+  .day-head h2 {
+    font-size: 0.9375rem;
+    letter-spacing: -0.012em;
+  }
+
+  .day-head .pill {
+    margin-inline-start: auto;
+  }
+
+  .day-empty {
+    display: grid;
+    flex: 1;
+    align-content: center;
+    justify-items: center;
+    gap: 6px;
+    padding-bottom: 20px;
+    color: var(--text-3);
+    font-size: 0.78rem;
+  }
+
+  .day-things {
+    flex: 1;
+    min-height: 0;
+    padding-bottom: var(--s3);
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+  }
+
+  .day-things li {
+    display: flex;
+    gap: 10px;
+    padding: 7px 0;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    line-height: 1.4;
+  }
+
+  .day-things .dot {
+    --light: var(--green);
+    margin-top: 0.42em;
+  }
+
+  .day-things li[data-past="true"] {
+    color: var(--text-2);
+  }
+
+  .day-things li[data-past="true"] .dot {
+    --light: color-mix(in srgb, var(--sf-fg) 32%, transparent);
+    box-shadow: none;
+  }
+
+  .day-thing {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .day-thing .foot-words {
+    font-weight: 400;
+  }
+
+  @container page (width < 600px) {
+    .day-sheet {
+      min-height: 148px;
+      contain: none;
+    }
+  }
+
+  /* One plan. */
+  .plan-time {
+    flex: none;
+    width: 40px;
+    color: var(--text-2);
+    font-family: var(--sf-font-rounded);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .plan-line {
+    display: flex;
+    align-items: center;
+    gap: var(--s3);
+    padding-inline-end: var(--s3);
+  }
+
+  .plan-opens {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: var(--s3);
+    min-width: 0;
+    min-height: calc(52px + var(--touch) / 2);
+    padding-inline: var(--s3) var(--s1);
+    border-radius: 11px;
+    text-align: start;
+    transition:
+      opacity var(--hover-time) ease-out,
+      background-color var(--hover-time) ease-out;
+  }
+
+  .plan-opens .plan-time {
+    width: 46px;
+    font-size: 0.875rem;
+  }
+
+  @media (hover: hover) {
+    .plan-opens:hover {
+      background: color-mix(in srgb, var(--sf-fg) 5%, transparent);
+    }
+  }
+
+  .plan[data-off="true"] .plan-opens {
+    opacity: 0.55;
+  }
+
+  .plan-names {
+    display: grid;
+    flex: 1;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .plan-title {
+    font-size: 0.845rem;
+    font-weight: 500;
+  }
+
+  /* What it holds, open: a name for each part on the left, and what is to be changed on the right. */
+  .plan .folds > * > .plan-form {
+    display: grid;
+    gap: 10px;
+    padding: var(--s1) var(--s3) var(--s4);
+  }
+
+  .plan-part {
+    display: grid;
+    grid-template-columns: 46px minmax(0, 1fr);
+    align-items: baseline;
+    gap: var(--s3);
+  }
+
+  .plan-part-name {
+    color: var(--text-3);
+    font-size: 0.72rem;
+    font-weight: 500;
+  }
+
+  .plan-part .field {
+    --well-pad: 8px;
+    min-height: calc(32px + var(--touch));
+  }
+
+  .plan-part .field.tall {
+    padding-block: var(--well-pad);
+    font-size: 0.78rem;
+    line-height: 1.5;
+  }
+
+  .plan-part .field.cron {
+    width: 220px;
+    max-width: 100%;
+    font-family: var(--sf-font-mono);
+  }
+
+  .plan-comes {
+    display: grid;
+    gap: var(--s3);
+    min-width: 0;
+  }
+
+  .plan-kind {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s2) var(--s3);
+  }
+
+  .plan-kind .words {
+    flex: 1 1 150px;
+  }
+
+  .plan-when {
+    display: grid;
+    grid-template-columns: 238px minmax(176px, 1fr);
+    align-items: center;
+    justify-items: center;
+    gap: var(--s3);
+  }
+
+  /* As high for every way to come, so that nothing jumps. */
+  .plan-days {
+    --cell: calc(28px + var(--touch));
+    display: grid;
+    align-content: center;
+    width: 100%;
+    min-height: calc(52px + var(--touch) + 6 * var(--cell));
+  }
+
+  .plan-days .month-dates {
+    --cell: calc(32px + var(--touch));
+  }
+
+  .plan-days .month-head {
+    padding-inline-start: 8px;
+  }
+
+  .plan-days .month-name {
+    font-size: 0.8125rem;
+  }
+
+  @container page (width < 600px) {
+    .plan-part:has(.plan-comes) {
+      grid-template-columns: minmax(0, 1fr);
+      gap: var(--s2);
+    }
+
+    .plan-when {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .plan-days {
+      min-height: 0;
+    }
+  }
+
+  .week-days {
+    display: grid;
+    justify-items: center;
+    gap: var(--s4);
+  }
+
+  .week-row {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    width: 100%;
+  }
+
+  .week-row button {
+    position: relative;
+    display: grid;
+    place-items: center;
+    height: calc(34px + var(--touch));
+    transition: scale var(--spring-time) var(--spring);
+  }
+
+  .week-row button::before {
+    content: "";
+    position: absolute;
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    background: var(--well);
+  }
+
+  .week-row .lit-disc {
+    width: 30px;
+    height: 30px;
+    opacity: 0;
+    scale: 0.5;
+    transition:
+      opacity var(--hover-time) ease-out,
+      scale var(--spring-time) var(--spring);
+  }
+
+  .week-row button[aria-pressed="true"] .lit-disc {
+    opacity: 1;
+    scale: 1;
+  }
+
+  .week-row .day-number {
+    position: relative;
+    font-size: 0.72rem;
+  }
+
+  .week-usual {
+    display: flex;
+    gap: var(--s1);
+  }
+
+  .week-usual button {
+    height: calc(24px + var(--touch));
+    padding: 0 var(--s2);
+    border-radius: 999px;
+    color: var(--text-3);
+    font-size: 0.72rem;
+    font-weight: 500;
+    white-space: nowrap;
+    transition: color var(--hover-time) ease-out;
+  }
+
+  .week-usual button[aria-pressed="true"] {
+    color: var(--sf-text-violet);
+  }
+
+  @media (hover: hover) {
+    .week-usual button:hover {
+      color: var(--text);
+    }
+  }
+
+  .plan-task {
+    max-width: none;
+    white-space: pre-line;
+  }
+
+  .plan-foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--s2);
+    padding-top: 2px;
+  }
+
+  .plan-foot > .foot-words {
+    margin-inline-end: auto;
+  }
+}

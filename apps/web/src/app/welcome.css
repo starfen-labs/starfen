@@ -1,0 +1,184 @@
+/* What is new to somebody who was away for a while: a sheet of glass that hangs over the top of the page. */
+@layer parts {
+  .welcomes {
+    grid-area: place;
+    align-self: start;
+    z-index: 55;
+    display: grid;
+    justify-items: center;
+    padding: var(--s1) var(--s3);
+    pointer-events: none;
+  }
+
+  .welcome {
+    --round: 26px;
+    display: grid;
+    gap: var(--s4);
+    min-width: min(380px, 100%);
+    max-width: 100%;
+    max-height: calc(100dvh - var(--edge-top) - var(--edge-bottom) - 84px);
+    padding: var(--s5);
+    overflow: auto;
+    overscroll-behavior: contain;
+    --lies: 0 24px 70px -20px var(--shadow);
+    pointer-events: auto;
+    transition: translate var(--spring-time) var(--spring);
+    animation: hangs-down var(--spring-time) var(--spring) backwards;
+  }
+
+  .welcome[data-held] {
+    transition: none;
+  }
+
+  /* All of it fits, so a finger pushes it away and has nothing to scroll. */
+  @media (height >= 700px) {
+    .welcome {
+      touch-action: none;
+    }
+  }
+
+  @keyframes hangs-down {
+    from {
+      opacity: 0;
+      scale: 0.96;
+      translate: 0 -28px;
+    }
+  }
+
+  .welcome > header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px var(--s3);
+  }
+
+  .welcome h2 {
+    font-size: 1.375rem;
+    letter-spacing: -0.02em;
+    text-wrap: balance;
+  }
+
+  .welcome > header > p {
+    grid-row: 2;
+    margin: 0;
+    color: var(--text-3);
+    font-size: 0.78rem;
+  }
+
+  .welcome > header span {
+    white-space: nowrap;
+  }
+
+  .welcome > header > .button {
+    grid-area: 1 / 2 / span 2;
+    margin: -4px -4px 0 0;
+  }
+
+  .welcome-kinds {
+    display: grid;
+    gap: var(--s5) var(--s6);
+  }
+
+  @media (width >= 640px) {
+    .welcome-kinds {
+      grid-auto-columns: minmax(220px, 300px);
+      grid-auto-flow: column;
+    }
+  }
+
+  .welcome-kind {
+    display: grid;
+    align-content: start;
+    min-width: 0;
+  }
+
+  .welcome-kind > h3 {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin-bottom: 2px;
+    color: var(--told);
+    font-size: 0.78rem;
+    font-weight: 600;
+  }
+
+  .welcome-line {
+    display: flex;
+    gap: 10px;
+    margin-inline: calc(-1 * var(--s2));
+    padding: calc(7px + var(--touch) / 4) var(--s2);
+    border-radius: 13px;
+    transition: scale var(--hover-time) ease-out;
+  }
+
+  .welcome-line:active {
+    scale: 0.98;
+  }
+
+  @media (hover: hover) {
+    .welcome-line:hover {
+      background: var(--hovered);
+    }
+  }
+
+  .welcome-line > span:last-child {
+    display: grid;
+    flex: 1;
+    align-content: center;
+    min-width: 0;
+  }
+
+  .welcome-line strong {
+    font-size: 0.8125rem;
+    font-weight: 600;
+  }
+
+  .welcome-words {
+    display: -webkit-box;
+    overflow: hidden;
+    color: var(--text-2);
+    font-size: 0.78rem;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+
+  .welcome-words:empty {
+    display: none;
+  }
+
+  .welcome-words.long {
+    -webkit-line-clamp: 5;
+  }
+
+  .welcome-words[data-kind="approval"] {
+    font-family: var(--sf-font-mono);
+    font-size: 0.72rem;
+  }
+
+  .welcome-more {
+    justify-self: start;
+    padding: var(--s1) 0;
+    color: var(--text-2);
+    font-size: 0.75rem;
+  }
+}
+
+@layer moods {
+  .leaving > .welcome {
+    animation: goes-up var(--quick-time) var(--quick) forwards;
+  }
+
+  /* It can be in a finger's hand, so where it begins is told too. */
+  @keyframes goes-up {
+    from {
+      translate: 0 0;
+    }
+
+    to {
+      opacity: 0;
+      scale: 0.97;
+      translate: 0 -28px;
+    }
+  }
+}

@@ -1,0 +1,335 @@
+/* The cards of the sky: they float, are turned a little in space, and stand in the light of what
+   they tell. What stands alike lies on each other, and is laid out as a list. */
+@layer places {
+  .sky-seat {
+    position: absolute;
+    z-index: 1;
+    transform: translate(calc(var(--lean-x) * var(--depth)), calc(var(--lean-y) * var(--depth)));
+    transition:
+      transform var(--glide-time) var(--glide),
+      opacity 240ms ease-out,
+      filter 240ms ease-out;
+    animation: sky-nears var(--glide-time) var(--glide) 110ms backwards;
+  }
+
+  .sky-seat[data-slot="lowerRight"] {
+    animation-delay: 60ms;
+  }
+
+  .sky-seat[data-slot="lowerLeft"] {
+    animation-delay: 160ms;
+  }
+
+  .sky-seat[data-slot="upperRight"] {
+    animation-delay: 210ms;
+  }
+
+  /* What is in the sky comes to its place from a little way off. */
+  @keyframes sky-nears {
+    from {
+      opacity: 0;
+      scale: 0.86;
+    }
+  }
+
+  .sky-seat[data-dim] {
+    opacity: 0.2;
+    filter: saturate(0.3) blur(1.5px);
+  }
+
+  .sky-seat[data-laid] {
+    opacity: 0;
+  }
+
+  .sky-floats {
+    height: 100%;
+    animation: sky-floats var(--floats) ease-in-out infinite;
+  }
+
+  @keyframes sky-floats {
+    50% {
+      translate: 0 -8px;
+    }
+  }
+
+  .sky-pane {
+    --round: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    height: 100%;
+    padding: 12px;
+    transform: perspective(1100px) rotateX(calc(var(--tilt) + var(--lean-y) * 4deg)) rotateY(calc(var(--turn) + var(--lean-x) * -5deg));
+    transition:
+      transform var(--glide-time) var(--glide),
+      scale var(--spring-time) var(--spring),
+      box-shadow var(--hover-time) ease-out;
+  }
+
+  .sky-pane:is([data-tone="ember"], [data-tone="green"], [data-tone="flare"], [data-tone="violet"]) {
+    box-shadow:
+      inset 0 0 0 1.5px color-mix(in srgb, var(--tone) 42%, transparent),
+      0 20px 44px -10px color-mix(in srgb, var(--tone) calc(34% * var(--glow)), transparent);
+  }
+
+  @media (hover: hover) {
+    /* Under the pointer it holds still, so that its buttons are easy to meet. */
+    .sky-seat:hover .sky-floats {
+      animation-play-state: paused;
+    }
+
+    .sky-pane:hover {
+      box-shadow:
+        inset 0 0 0 1.5px color-mix(in srgb, var(--tone, var(--sf-fg)) 60%, transparent),
+        0 20px 44px -10px color-mix(in srgb, var(--tone, var(--shadow)) calc(48% * var(--glow)), transparent);
+    }
+  }
+
+  .sky-pane:has(.sky-goes:active) {
+    scale: 0.98;
+  }
+
+  .sky-head {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-height: 26px;
+  }
+
+  .sky-names {
+    display: grid;
+    flex: 1;
+    min-width: 0;
+    line-height: 1.35;
+  }
+
+  .sky-names small {
+    color: var(--text-3);
+    font-size: 0.7rem;
+  }
+
+  /* The name is the button, and the whole card takes its presses. */
+  .sky-goes {
+    font-size: 0.845rem;
+    font-weight: 600;
+    text-align: start;
+  }
+
+  .sky-goes::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 20px;
+  }
+
+  .sky-goes:focus-visible {
+    outline: none;
+  }
+
+  .sky-goes:focus-visible::after {
+    outline: 2px solid var(--sf-text-glacier);
+    outline-offset: 2px;
+  }
+
+  .sky-said {
+    display: -webkit-box;
+    min-height: 1lh;
+    color: var(--text-2);
+    font-size: 0.78rem;
+    line-height: 1.45;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+  }
+
+  .sky-place[data-shape="tall"] .sky-said {
+    -webkit-line-clamp: 6;
+  }
+
+  .sky-well {
+    max-height: calc(3lh + 18px);
+    font-size: 0.72rem;
+  }
+
+  .sky-buttons {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    gap: 6px;
+  }
+
+  .sky-buttons .button {
+    flex: 1;
+    --tall: 28px;
+  }
+
+  .sky-buttons .button.ask {
+    flex: 1.4;
+  }
+
+  .sky-foot {
+    display: flex;
+    gap: 7px;
+    justify-content: space-between;
+    margin-top: auto;
+    color: var(--text-3);
+    font-size: 0.72rem;
+  }
+
+  .sky-foot > :first-child {
+    min-width: 0;
+  }
+
+  .sky-foot time {
+    flex: none;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* With little room a card says its name and how it stands. */
+  .sky-place[data-small] .sky-pane {
+    gap: 3px;
+  }
+
+  .sky-place[data-small] .sky-head {
+    justify-content: space-between;
+    margin-bottom: 2px;
+    color: var(--text-2);
+  }
+
+  .sky-place[data-small] .sky-goes {
+    display: -webkit-box;
+    font-size: 0.8125rem;
+    line-height: 1.25;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+
+  .sky-place[data-small] .sky-pane > small {
+    margin-top: auto;
+    color: var(--text-3);
+    font-size: 0.7rem;
+  }
+
+  /* The edge of a card that lies under another: only what the one above leaves in sight. */
+  .sky-under {
+    position: absolute;
+    right: 11px;
+    bottom: -9px;
+    left: 11px;
+    height: 44px;
+    border-radius: 20px;
+    background: var(--glass-sheet);
+    box-shadow:
+      inset 0 0 0 1px color-mix(in srgb, var(--sf-fg) 12%, transparent),
+      inset 0 0 0 1px color-mix(in srgb, var(--tone, transparent) 34%, transparent);
+    clip-path: inset(34px 0 0);
+    opacity: 0.8;
+    pointer-events: none;
+  }
+
+  .sky-under.deeper {
+    right: 22px;
+    bottom: -18px;
+    left: 22px;
+    opacity: 0.5;
+  }
+
+  .sky-badge {
+    --round: 999px;
+    position: absolute;
+    top: calc(100% + 18px);
+    left: 50%;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    height: calc(26px + var(--touch) / 2);
+    padding: 0 11px;
+    color: var(--text-2);
+    font-size: 0.72rem;
+    font-weight: 600;
+    white-space: nowrap;
+    translate: -50% 0;
+  }
+
+  .sky-badge[data-deep] {
+    top: calc(100% + 26px);
+  }
+
+  .sky-badge:active {
+    scale: 0.96;
+  }
+
+  /* A pile that is laid out: a line for each. */
+  .sky-laid {
+    position: absolute;
+    z-index: 5;
+    transform-origin: 50% 0;
+    animation: comes-out var(--fold-time) var(--fold) backwards;
+  }
+
+  .sky-laid:is([data-slot="lowerLeft"], [data-slot="lowerRight"]) {
+    transform-origin: 50% 100%;
+  }
+
+  .sky-list header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 42px;
+    padding: 4px 8px 0 14px;
+  }
+
+  .sky-list h2 {
+    font-size: 0.845rem;
+    font-weight: 600;
+  }
+
+  .pile-count {
+    margin-inline-start: 4px;
+    color: var(--text-3);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .sky-lines {
+    display: grid;
+    max-height: min(calc(6 * (46px + var(--touch) / 2)), 60dvh);
+    padding: 0 4px 6px;
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+  }
+
+  .sky-lines button {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: calc(46px + var(--touch) / 2);
+    padding: 0 10px;
+    border-radius: 12px;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    text-align: start;
+    transition: background-color var(--hover-time) ease-out;
+  }
+
+  .sky-lines small {
+    font-weight: 400;
+  }
+
+  .sky-lines button:active {
+    background: var(--hovered);
+  }
+
+  @media (hover: hover) {
+    .sky-lines button:hover {
+      background: var(--hovered);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .sky-floats {
+      animation: none;
+    }
+  }
+}

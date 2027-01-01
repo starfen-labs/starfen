@@ -42,12 +42,10 @@ pub async fn answer(request: Request, next: Next) -> Response {
         .any(|way| way == "gzip" || way.starts_with("gzip;") && !way.ends_with("q=0"));
     let response = next.run(request).await;
     // Events go out as they come, and a file has a date of its own and can be read in parts.
-    let effort = effort(response.headers())
-        .filter(|_| response.body().size_hint().exact().is_some())
-        .filter(|_| !response.headers().contains_key(LAST_MODIFIED));
-    let Some(effort) = effort else {
+    let is_ready = response.body().size_hint().exact().is_some();
+    if !is_said(response.headers()) || !is_ready || response.headers().contains_key(LAST_MODIFIED) {
         return response;
-    };
+    }
 
     let (mut head, body) = response.into_parts();
     let body = match to_bytes(body, usize::MAX).await {
@@ -81,7 +79,7 @@ pub async fn answer(request: Request, next: Next) -> Response {
     }
     // It takes a moment, and meanwhile nothing else would be answered on this thread.
     let whole = body.clone();
-    let body = match spawn_blocking(move || gzip(&whole, effort)).await {
+    let body = match spawn_blocking(move || gzip(&whole)).await {
         Ok(Ok(small)) => {
             let gzip = HeaderValue::from_static("gzip");
             head.headers.insert(CONTENT_ENCODING, gzip);
@@ -96,17 +94,12 @@ pub async fn answer(request: Request, next: Next) -> Response {
     Response::from_parts(head, body.into())
 }
 
-/// How much to try to make an answer smaller. This is for what the API says and what a folder holds, and
-/// for the playground. All else is `None`, and goes out as it is.
-fn effort(headers: &HeaderMap) -> Option<Compression> {
-    let kind = headers.get(CONTENT_TYPE)?.as_bytes();
-    let is = |one: &str| kind.starts_with(one.as_bytes());
-    if is("application/json") || is("application/xml") {
-        // A history gets six times as small even in the quickest way, and nobody waits for it.
-        return Some(Compression::fast());
-    }
-    // This one is long, and comes only once.
-    is("text/html").then(Compression::default)
+/// Whether this is what the API says, or what a folder holds. All else goes out as it is.
+fn is_said(headers: &HeaderMap) -> bool {
+    headers.get(CONTENT_TYPE).is_some_and(|kind| {
+        let kind = kind.as_bytes();
+        kind.starts_with(b"application/json") || kind.starts_with(b"application/xml")
+    })
 }
 
 /// The parts of a header that lists something.
@@ -126,8 +119,9 @@ fn tag(body: &Bytes) -> String {
     format!("W/\"{hash:016x}\"")
 }
 
-fn gzip(body: &[u8], effort: Compression) -> io::Result<Bytes> {
-    let mut encoder = GzEncoder::new(Vec::with_capacity(body.len() / 4), effort);
+/// A history gets six times as small even in the quickest way, and nobody waits for it.
+fn gzip(body: &[u8]) -> io::Result<Bytes> {
+    let mut encoder = GzEncoder::new(Vec::with_capacity(body.len() / 4), Compression::fast());
     encoder.write_all(body)?;
     Ok(encoder.finish()?.into())
 }

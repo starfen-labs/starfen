@@ -17,6 +17,10 @@ jobs:
     name: Server
     uses: $/.github/workflows/check-server.yml
 
+  web:
+    name: Web
+    uses: $/.github/workflows/check-web.yml
+
   dependencies:
     name: Dependencies
     uses: $/.github/workflows/check-dependencies.yml
@@ -36,7 +40,7 @@ jobs:
   # The one check that main's protection requires. A part that was skipped counts as passed.
   passed:
     name: Passed
-    needs: [server, dependencies, workflows, lint, scenarios]
+    needs: [server, web, dependencies, workflows, lint, scenarios]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:

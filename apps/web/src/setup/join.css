@@ -1,0 +1,101 @@
+/* The page of a browser that isn't let in yet: one card of glass in the middle of the sky. */
+@layer places {
+  .join {
+    position: fixed;
+    inset: 0;
+    display: grid;
+    align-content: center;
+    justify-items: center;
+    gap: var(--s4);
+    height: 100dvh;
+    padding: var(--s5) max(var(--s4), var(--edge-left)) max(var(--s5), var(--edge-bottom)) max(var(--s4), var(--edge-right));
+    overflow: hidden auto;
+  }
+
+  .join-card {
+    display: grid;
+    gap: var(--s3);
+    width: min(400px, 100%);
+    --round: 28px;
+    padding: var(--s8) var(--s6) var(--s6);
+    animation: comes var(--arrive-time) var(--arrive) backwards;
+  }
+
+  .join-says,
+  .join-card form {
+    display: grid;
+    gap: var(--s3);
+  }
+
+  .join-mark {
+    margin-bottom: var(--s1);
+  }
+
+  .join-title {
+    font-size: clamp(1.5rem, 1.2rem + 1.6vw, 1.75rem);
+    font-weight: 700;
+    letter-spacing: -0.025em;
+    line-height: 1.15;
+  }
+
+  .join-code {
+    margin-top: var(--s2);
+  }
+
+  .join-code input {
+    font-family: var(--sf-font-mono);
+    font-size: 0.9375rem;
+    font-weight: 500;
+    letter-spacing: 0.04em;
+  }
+
+  .join-hint {
+    min-height: 2.6em;
+    color: var(--text-3);
+    font-size: 0.72rem;
+    line-height: 1.45;
+  }
+
+  .join-hint strong {
+    color: var(--text-2);
+    font-weight: 600;
+  }
+
+  .join-hint code {
+    padding: 1px 5px;
+    border-radius: 5px;
+    background: color-mix(in srgb, var(--sf-fg) 9%, transparent);
+    color: var(--text-2);
+    font-size: 0.95em;
+    white-space: nowrap;
+  }
+
+  .join-hint.wrong {
+    color: var(--sf-text-flare);
+  }
+
+  .join-waits {
+    display: flex;
+    align-items: center;
+    gap: var(--s3);
+    margin-top: var(--s2);
+    color: var(--text-3);
+    font-size: 0.8125rem;
+  }
+
+  .join-waits .button {
+    margin-inline-start: auto;
+  }
+
+  .join-open {
+    display: flex;
+    align-items: center;
+    gap: var(--s2);
+    max-width: 400px;
+    padding: var(--s2) var(--s3);
+    border-radius: 12px;
+    background: color-mix(in srgb, var(--sf-ember) 16%, transparent);
+    color: var(--sf-text-ember);
+    font-size: 0.75rem;
+  }
+}

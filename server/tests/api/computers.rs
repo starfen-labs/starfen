@@ -1007,11 +1007,15 @@ async fn a_computer_sees_the_folders_that_the_user_chose() {
     let shown = json!([{ "path": files, "writable": false }]);
     assert_eq!(server.get(&path).await.1["folders"], shown);
 
-    // Starfen's own folder and folders inside each other can't be in there.
+    // Starfen's own folder, one with the user's keys in it, and folders inside each other can't be
+    // in there.
     let taxes = home.join("workspaces/Taxes");
     fs::create_dir_all(&taxes).unwrap();
+    let user = server.user.path();
+    fs::create_dir(user.join(".ssh")).unwrap();
     for (folders, error) in [
         (json!([{ "path": home }]), "blocked"),
+        (json!([{ "path": user }]), "blocked"),
         (
             json!([{ "path": home.join("workspaces") }, { "path": taxes }]),
             "overlap",

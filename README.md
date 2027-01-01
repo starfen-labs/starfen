@@ -53,12 +53,14 @@ Agents are reached through [OpenAI's Responses API](https://platform.openai.com/
 
 ## Try it
 
-There's no release yet. With [Rust](https://rustup.rs) installed:
+There's no release yet, so it's built first. With [Rust](https://rustup.rs) and [Node](https://nodejs.org) 26 installed:
 
 ```sh
+(cd apps/web && npm ci && npm run build)            # the page
 cd server
-cargo run -- serve    # starts Starfen at http://127.0.0.1:7827
-cargo run -- open     # opens it in your browser, from another terminal
+STARFEN_WEB_DIST=../apps/web/dist cargo build       # the server, which brings the page along
+target/debug/starfen serve                          # starts Starfen at http://127.0.0.1:7827
+target/debug/starfen open                           # opens it in your browser, from another terminal
 ```
 
 So far it has only been tried on macOS. For your phone, agents, models, and how it's built, see [the server's README](server/README.md).

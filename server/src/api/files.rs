@@ -26,7 +26,7 @@ use axum::{
             IF_NONE_MATCH, REFERRER_POLICY, X_CONTENT_TYPE_OPTIONS,
         },
     },
-    response::{IntoResponse, Response},
+    response::{IntoResponse, Redirect, Response},
 };
 use futures_util::StreamExt;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, percent_encode};
@@ -46,7 +46,6 @@ use super::{
     error::Error,
     extract,
     gate::Via,
-    playground,
 };
 use crate::{
     keys::{
@@ -60,6 +59,9 @@ use crate::{
 
 /// Where all links start.
 pub const LINKS: &str = "/links/";
+
+/// Where the web client shows a file, before the file's own address.
+const PAGE: &str = "/files";
 
 /// Characters that mean nothing special in an address.
 const PLAIN: &AsciiSet = &NON_ALPHANUMERIC
@@ -113,7 +115,8 @@ pub async fn handle(
         Err(refused) => {
             // A browser doesn't send a key. But the page has one, and then asks for what's here.
             if method == "GET" && header(headers, ACCEPT).contains("text/html") {
-                return Ok(playground::show(request.uri().clone(), headers.clone()).await);
+                let there = format!("{PAGE}{}", request.uri().path());
+                return Ok(Redirect::temporary(&there).into_response());
             }
             return Err(refused);
         }

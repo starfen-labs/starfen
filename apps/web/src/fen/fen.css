@@ -1,0 +1,48 @@
+/* The Personal Agent's place: its face and mood at the head of the list, and a greeting where the talk begins. */
+@layer places {
+  .agent-head {
+    display: flex;
+    align-items: center;
+    gap: var(--s3);
+  }
+
+  .agent-names {
+    display: grid;
+    min-width: 0;
+  }
+
+  .agent-head .side-title {
+    padding: 0;
+    font-size: 0.95rem;
+  }
+
+  .agent-mood,
+  .page-mood {
+    margin: 0;
+    color: var(--text-3);
+    font-size: 0.72rem;
+  }
+
+  .greeting {
+    display: grid;
+    gap: var(--s1);
+    justify-items: center;
+    margin: var(--s10) 0 var(--s6);
+    text-align: center;
+  }
+
+  .greeting-day {
+    margin: 0;
+    color: var(--text-3);
+    font-size: 0.78rem;
+  }
+
+  .greeting-words {
+    margin: 0;
+    font-size: clamp(1.5rem, 1.1rem + 1.6vw, 2.1rem);
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    line-height: 1.12;
+    text-wrap: balance;
+  }
+}

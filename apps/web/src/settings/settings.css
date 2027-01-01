@@ -1,0 +1,88 @@
+@layer places {
+  .sky-cards {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--s3);
+  }
+
+  .sky-card {
+    display: grid;
+    justify-items: center;
+    gap: var(--s2);
+    padding: var(--s3) var(--s2) var(--s3);
+    color: var(--text-2);
+    font-size: 0.8125rem;
+    font-weight: 500;
+    transition:
+      scale var(--spring-time) var(--spring),
+      color var(--hover-time) ease-out,
+      box-shadow var(--hover-time) ease-out;
+  }
+
+  .sky-card:active {
+    scale: 0.97;
+  }
+
+  .sky-card[aria-checked="true"] {
+    color: var(--text);
+    font-weight: 600;
+    box-shadow:
+      inset 0 0 0 1.5px var(--sf-violet),
+      0 0 16px color-mix(in srgb, var(--sf-violet) calc(30% * var(--glow)), transparent);
+  }
+
+  /* A small picture of a window under each sky. */
+  .sky-card .window {
+    position: relative;
+    width: 100%;
+    max-width: 150px;
+    aspect-ratio: 16 / 10;
+    overflow: hidden;
+    border-radius: 9px;
+    background: #080a14;
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12);
+  }
+
+  .sky-card .window::before {
+    content: "";
+    position: absolute;
+    inset: -30% -10% 35%;
+    background:
+      radial-gradient(50% 60% at 30% 50%, rgb(26 255 155 / 0.7), transparent),
+      radial-gradient(50% 70% at 72% 40%, rgb(146 131 255 / 0.75), transparent);
+    filter: blur(8px);
+  }
+
+  .sky-card .window i {
+    position: absolute;
+    inset: 46% 16% 14% 16%;
+    border-radius: 5px;
+    background: rgb(255 255 255 / 0.16);
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.22);
+  }
+
+  .sky-card .window.day {
+    background: #e9edfa;
+    box-shadow: inset 0 0 0 1px rgb(20 23 38 / 0.1);
+  }
+
+  .sky-card .window.day::before {
+    opacity: 0.55;
+  }
+
+  .sky-card .window.day i {
+    background: rgb(255 255 255 / 0.75);
+    box-shadow: inset 0 0 0 1px #fff;
+  }
+
+  .sky-card .window.system {
+    background: linear-gradient(115deg, #080a14 50%, #e9edfa 50.5%);
+  }
+
+  .inside.row {
+    display: flex;
+    align-items: center;
+    gap: var(--s4);
+    cursor: pointer;
+  }
+}

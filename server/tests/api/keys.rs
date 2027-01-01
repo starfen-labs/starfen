@@ -195,7 +195,7 @@ fn message(body: &Value) -> &str {
 #[tokio::test]
 async fn nothing_answers_without_a_key() {
     let server = Server::start();
-    for path in ["/v1/models", "/v1/conversations", "/v1/keys", "/made-up"] {
+    for path in ["/v1/models", "/v1/conversations", "/v1/keys", "/v1/made-up"] {
         let (status, headers, body) = server.call("GET", path, &[], None).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED, "{path}");
         assert_eq!(body["error"]["code"], "invalid_api_key");
@@ -203,33 +203,9 @@ async fn nothing_answers_without_a_key() {
         assert_eq!(headers["www-authenticate"], r#"DPoP algs="ES256""#);
     }
 
-    // The page has nothing to hide, and neither has what it brings along. A phone asks for the
-    // touch icon and the manifest when the page goes onto its home screen, without a key.
-    let (status, _, page) = server.file("GET", "/", &[]).await;
+    // The page has nothing to hide.
+    let (status, ..) = server.file("GET", "/", &[]).await;
     assert_eq!(status, StatusCode::OK);
-    for (path, kind, begins) in [
-        ("/favicon.svg", "image/svg+xml", "<svg"),
-        ("/favicon.ico", "image/x-icon", "\0\0\u{1}\0"),
-        ("/apple-touch-icon.png", "image/png", "\u{fffd}PNG"),
-        ("/manifest.webmanifest", "application/manifest+json", "{"),
-    ] {
-        let (status, headers, body) = server.file("GET", path, &[]).await;
-        assert_eq!(status, StatusCode::OK, "{path}");
-        assert_eq!(headers["content-type"], kind);
-        assert!(body.starts_with(begins), "{path}");
-        assert!(page.contains(&format!(r#"href="{path}""#)), "{path}");
-        let (status, ..) = server.file("POST", path, &[]).await;
-        assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "{path}");
-    }
-    // All of the site is in the app, so a browser's bars don't come back, and it begins at the page.
-    let (_, _, manifest) = server.file("GET", "/manifest.webmanifest", &[]).await;
-    let manifest: Value = serde_json::from_str(&manifest).unwrap();
-    let opens = [
-        &manifest["scope"],
-        &manifest["start_url"],
-        &manifest["display"],
-    ];
-    assert_eq!(opens, [&json!("/"), &json!("/"), &json!("standalone")]);
 
     // The right name with the wrong secret, a key that never was, and what isn't one at all.
     let last = if server.key.ends_with('0') { "1" } else { "0" };

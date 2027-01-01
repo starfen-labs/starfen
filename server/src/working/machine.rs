@@ -1,5 +1,5 @@
 //! What the user decided about the agents on this computer: which there are, who takes work, the
-//! shared folder, what's blocked, and the time zone. In `machine.json`, read when Starfen starts.
+//! shared folder, and the time zone. In `machine.json`, read when Starfen starts.
 
 use std::{
     collections::BTreeMap,
@@ -48,9 +48,6 @@ pub struct Machine {
     pub workspaces: Tidy,
     /// The folder that the user shares. Clients can change everything in it.
     pub shared: Option<PathBuf>,
-    /// What clients can't get to in any way, with all that's inside. `None` is what Starfen blocks by
-    /// itself.
-    pub blocked: Option<Vec<PathBuf>>,
     /// The user's time zone, such as `Asia/Taipei`. Without that, it's this computer's own.
     pub time_zone: Option<String>,
 }
@@ -87,7 +84,6 @@ impl Default for Machine {
             at_once: 3,
             workspaces: Tidy::default(),
             shared: None,
-            blocked: None,
             time_zone: None,
         }
     }
@@ -170,19 +166,6 @@ impl Machine {
             let place = whole(&shared);
             check_folder(&place, self.shared.as_ref() == Some(&place))?;
             new.shared = Some(place);
-        }
-        if let Some(blocked) = &mut new.blocked {
-            let mut places = Vec::new();
-            for place in blocked.iter().map(|one| whole(one)) {
-                if !place.is_absolute() {
-                    let place = place.display();
-                    return Err(invalid(format!("'{place}' isn't a whole path.")));
-                }
-                if !places.contains(&place) {
-                    places.push(place);
-                }
-            }
-            *blocked = places;
         }
         if !(1..=MOST).contains(&new.at_once) {
             return Err(invalid(format!("'at_once' is a number from 1 to {MOST}.")));

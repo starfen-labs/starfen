@@ -1,0 +1,235 @@
+/* Work side by side: columns that go on to the right, each a sheet with its head and its whole
+   talk. One that is alone has the page, and is the same part without a sheet. */
+@layer places {
+  .seats {
+    position: relative;
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    overflow: clip;
+  }
+
+  .seats[data-beside] {
+    gap: 10px;
+    padding: 4px 14px max(8px, var(--edge-bottom));
+    overflow: auto hidden;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    reading-flow: flex-visual;
+  }
+
+  .seats[data-beside] > .seat {
+    --edge-bottom: 0px;
+  }
+
+  /* With more than two, each has as much room as a talk needs, and the others are further to the right. */
+  .seat {
+    position: relative;
+    display: flex;
+    flex: 1 0 0;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    border-radius: 20px;
+    container: page / inline-size;
+    isolation: isolate;
+    transition:
+      background-color var(--quick-time) ease-out,
+      box-shadow var(--quick-time) ease-out;
+  }
+
+  /* The sheet under a column. It is one of its own, so that its edges can glide without the talk on it. */
+  .seat-plate {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    opacity: 0;
+    transition:
+      opacity var(--quick-time) ease-out,
+      background-color var(--hover-time) ease-out;
+  }
+
+  .seat[data-beside] > .seat-plate {
+    opacity: 1;
+  }
+
+  /* What was in the hand opens where the place for it was. */
+  @starting-style {
+    .seat > :is(.work-part, .seat-plate) {
+      opacity: 0;
+    }
+  }
+
+  .seats[data-many] > .seat {
+    min-width: 396px;
+  }
+
+  /* One that was open before, as it was left. */
+  .seat[inert] {
+    position: absolute;
+    inset: 0;
+    visibility: hidden;
+    content-visibility: hidden;
+  }
+
+  .seat[data-beside] {
+    overflow: clip;
+  }
+
+  .seat::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    border: 1.5px solid transparent;
+    border-radius: inherit;
+    pointer-events: none;
+    transition: border-color var(--quick-time) ease-out;
+  }
+
+  .seat[data-chosen]::after {
+    border-color: color-mix(in srgb, var(--violet) 55%, transparent);
+  }
+
+  .seat:is([data-tone="ember"], [data-tone="green"], [data-tone="flare"])::after {
+    border-color: color-mix(in srgb, var(--tone) 62%, transparent);
+  }
+
+  .seat[data-chosen]:is([data-tone="ember"], [data-tone="green"], [data-tone="flare"])::after {
+    border-width: 2px;
+  }
+
+  /* Where it would stand, while it is held over the page. */
+  .seat[data-empty] {
+    background: color-mix(in srgb, var(--violet) 16%, transparent);
+  }
+
+  .seat[data-empty]::after {
+    border: 2px solid color-mix(in srgb, var(--violet) 70%, transparent);
+  }
+
+  /* The one in the hand: nothing shows through it, and it is over the others. */
+  .seat[data-held] {
+    z-index: 3;
+    box-shadow: 0 30px 60px -20px var(--shadow);
+  }
+
+  .seat[data-held] > .seat-plate {
+    --fill: var(--raised);
+  }
+
+  .seat[data-beside] .work-head {
+    gap: 6px;
+    width: 100%;
+    padding: 9px 8px 9px 13px;
+    border-bottom: 1px solid var(--edge);
+    border-radius: 20px 20px 0 0;
+    cursor: grab;
+    user-select: none;
+    touch-action: none;
+    transition: background-color var(--glide-time) ease-out;
+  }
+
+  .seat[data-beside] .work-head-names {
+    margin-inline-start: var(--s1);
+  }
+
+  .seat[data-beside] .work-head h1 {
+    display: block;
+    font-size: 0.845rem;
+  }
+
+  .seat:is([data-tone="ember"], [data-tone="green"], [data-tone="flare"]) .work-head {
+    background: color-mix(in srgb, var(--tone) 26%, transparent);
+  }
+
+  /* While something is in the hand, nothing else answers the pointer. */
+  .work-line[data-held],
+  .work-folder-head[data-held] {
+    border-radius: 13px;
+    background: var(--well);
+  }
+
+  .work-line[data-held] > *,
+  .work-folder-head[data-held] > * {
+    opacity: 0;
+  }
+
+  .hand .work-folder-name {
+    color: var(--text);
+  }
+
+  /* The way back to all of them, from the one that was taken out alone. */
+  .to-columns {
+    flex: none;
+    gap: 4px;
+    padding-inline: 8px 12px;
+  }
+
+  /* All columns in small, in the bar, with a frame around those in sight. */
+  .columns-map {
+    --round: 999px;
+    position: relative;
+    display: flex;
+    gap: 3px;
+    height: 32px;
+    padding: 8px 10px;
+    animation: comes-late var(--hover-time) ease-out backwards;
+  }
+
+  .columns-map button {
+    position: relative;
+    width: 18px;
+    min-width: 5px;
+    height: 16px;
+    border-radius: 4.5px;
+    background: color-mix(in srgb, var(--sf-fg) 20%, transparent);
+    transition:
+      scale var(--quick-time) var(--quick),
+      background-color var(--hover-time) ease-out,
+      box-shadow var(--hover-time) ease-out;
+  }
+
+  /* The hand has more room than the eye needs. */
+  .columns-map button::after {
+    content: "";
+    position: absolute;
+    inset: -8px -2px;
+  }
+
+  .columns-map button:active {
+    scale: 0.9;
+  }
+
+  .columns-map button:is([data-tone="ember"], [data-tone="green"], [data-tone="flare"]) {
+    background: color-mix(in srgb, var(--tone) 78%, transparent);
+  }
+
+  .columns-map button[aria-current] {
+    box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--sf-fg) 60%, transparent);
+  }
+
+  .columns-seen {
+    --all: calc(100% - 14px);
+    position: absolute;
+    inset: 5px auto 5px calc(7px + var(--all) * var(--from, 0));
+    width: calc(var(--all) * var(--part, 1));
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--violet) 16%, transparent);
+    box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--violet) 80%, transparent);
+    pointer-events: none;
+  }
+
+  @media (width < 900px) {
+    .columns-map button {
+      width: 12px;
+    }
+  }
+}
+
+@layer moods {
+  .leaving > .columns-map {
+    animation: clears 160ms ease-out forwards;
+  }
+}

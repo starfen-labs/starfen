@@ -1,0 +1,494 @@
+/* The parts of the Personal Agent's mind: lines of models, its providers, and how far it may go. */
+@layer places {
+  .mind-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--s3);
+  }
+
+  .mind-tabs {
+    --round: 999px;
+  }
+
+  .chain-row {
+    display: flex;
+    align-items: center;
+    gap: var(--s4);
+    min-height: 58px;
+  }
+
+  .chain-row + .chain-row {
+    border-top: 1px solid var(--edge);
+  }
+
+  .chain-name {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: var(--s2);
+    width: 132px;
+    font-size: 0.845rem;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+
+  .chain-name svg {
+    color: var(--text-2);
+  }
+
+  .chain {
+    display: flex;
+    flex: 1;
+    flex-wrap: wrap;
+    gap: var(--s2);
+    min-width: 0;
+  }
+
+  .chip-model {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    max-width: 100%;
+    height: calc(32px + var(--touch));
+    padding: 0 12px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--sf-fg) 8%, transparent);
+    font-size: 0.8125rem;
+    font-weight: 500;
+    transition:
+      scale var(--spring-time) var(--spring),
+      background-color var(--hover-time) ease-out;
+  }
+
+  @media (hover: hover) {
+    button.chip-model:not(:disabled):hover {
+      background: color-mix(in srgb, var(--sf-fg) 14%, transparent);
+    }
+  }
+
+  button.chip-model:not(:disabled):active {
+    scale: 0.95;
+  }
+
+  .chip-model.lit {
+    background: color-mix(in srgb, var(--violet) 26%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--violet) 55%, transparent);
+  }
+
+  .chip-model.adds,
+  .chain-from {
+    color: var(--text-2);
+  }
+
+  .chain-from {
+    font-weight: 400;
+  }
+
+  @container page (width < 520px) {
+    .chain-row {
+      display: grid;
+      gap: var(--s2);
+    }
+
+    .chain-name {
+      width: auto;
+    }
+  }
+
+  .picker {
+    display: grid;
+    gap: var(--s3);
+    padding: var(--s4);
+  }
+
+  .picker-rows {
+    max-height: min(46vh, 420px);
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+
+  .picker-rows section {
+    display: grid;
+  }
+
+  .picker-rows h3 {
+    padding: var(--s3) var(--s3) var(--s1);
+    color: var(--text-3);
+    font-size: 0.72rem;
+    font-weight: 600;
+  }
+
+  .provider-models {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: var(--s2) 0 var(--s3);
+  }
+
+  /* One that may be used, and right in it the way to take it out. */
+  .chip-model > button {
+    display: grid;
+    place-items: center;
+    align-self: stretch;
+    width: calc(26px + var(--touch));
+    margin-inline-end: -10px;
+    border-radius: 999px;
+    color: var(--text-3);
+  }
+
+  @media (hover: hover) {
+    .chip-model > button:hover {
+      color: var(--text);
+    }
+  }
+
+  .sign-in {
+    display: grid;
+    justify-items: start;
+    gap: var(--s2);
+  }
+
+  /* As OpenAI wants it: white at night and black by day. */
+  .to-chatgpt {
+    gap: 9px;
+    background: var(--sf-fg);
+    color: var(--sky-base);
+    font-weight: 600;
+  }
+
+  .sign-waits {
+    display: flex;
+    align-items: center;
+    gap: var(--s2);
+    min-height: calc(32px + var(--touch));
+    margin: 0;
+    font-size: 0.8125rem;
+  }
+
+  .add-provider {
+    display: grid;
+    gap: var(--s4);
+  }
+
+  .add-provider h2 {
+    font-size: 1.0625rem;
+    letter-spacing: -0.01em;
+  }
+
+  /* Two beside each other where the longest name fits on two lines, else one below the other. */
+  .provider-tiles {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(max(8.72rem, 50% - var(--s2)), 1fr));
+    gap: var(--s2);
+  }
+
+  .provider-tile {
+    display: flex;
+    align-items: center;
+    gap: var(--s3);
+    min-height: 54px;
+    padding: 0 var(--s4);
+    border-radius: 16px;
+    background: color-mix(in srgb, var(--sf-fg) 7%, transparent);
+    font-size: 0.8125rem;
+    font-weight: 500;
+    text-align: start;
+    text-wrap: balance;
+    transition:
+      scale var(--spring-time) var(--spring),
+      box-shadow var(--hover-time) ease-out;
+  }
+
+  .provider-tile > [aria-hidden] {
+    display: grid;
+    flex: none;
+  }
+
+  @media (width < 640px) {
+    .provider-tile {
+      gap: var(--s2);
+      padding: 0 10px;
+    }
+  }
+
+  .provider-tile:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+
+  .provider-tile:active {
+    scale: 0.97;
+  }
+
+  .provider-tile[aria-checked="true"] {
+    box-shadow: inset 0 0 0 1.5px var(--violet);
+  }
+
+  .provider-form {
+    display: grid;
+    gap: var(--s3);
+  }
+
+  .provider-form > * {
+    animation: comes-late 240ms ease-out backwards;
+  }
+
+  .far {
+    font-weight: 600;
+  }
+
+  .far.decide {
+    color: var(--word-green);
+  }
+
+  .far.ask {
+    color: var(--word-ember);
+  }
+
+  .far.look {
+    color: var(--word-violet);
+  }
+
+  .far-means {
+    min-height: 2.6em;
+    margin-top: var(--s2);
+  }
+
+  .known .words + .segments,
+  .known .words + .sure-row,
+  .known .skill-facts + .sure-row {
+    margin-top: var(--s3);
+  }
+
+  /* On a phone five names stand beside each other, so each has less room around it. */
+  @container page (width < 520px) {
+    .mind-tabs {
+      width: 100%;
+    }
+
+    .mind-tabs .segments > button {
+      padding: 0 4px;
+    }
+  }
+}
+
+/* Who it is: its face, its name, and what it says of itself. */
+@layer places {
+  .who {
+    display: flex;
+    align-items: center;
+    gap: 15px;
+    padding: var(--s4) var(--s3);
+  }
+
+  .who-names {
+    display: grid;
+    flex: 1;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  .who-names h3,
+  .who-field {
+    font-size: 1.5rem;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+    line-height: 1.15;
+  }
+
+  .who-saves {
+    display: flex;
+    flex: none;
+    gap: var(--s1);
+  }
+
+  .soul-line {
+    padding: 10px var(--s3);
+    font-size: 0.8125rem;
+    line-height: 1.5;
+  }
+
+  @container page (width < 460px) {
+    .who {
+      flex-wrap: wrap;
+    }
+
+    .who-saves {
+      margin-inline-start: auto;
+    }
+  }
+
+  .wakes {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    font-size: 0.78rem;
+  }
+
+  .wakes li {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    gap: 0 var(--s4);
+    min-height: 28px;
+    align-items: center;
+  }
+
+  .wakes li > .whole {
+    color: var(--text-2);
+    font-family: var(--sf-font-rounded);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .tool-row {
+    min-height: calc(42px + var(--touch) / 2);
+  }
+
+  .tool-row .row-title {
+    font-size: 0.78rem;
+  }
+
+  .service-lines {
+    width: 100%;
+    padding: var(--s3);
+    border: 0;
+    border-radius: 12px;
+    outline: none;
+    background: var(--well);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sf-fg) 12%, transparent);
+    font-family: var(--sf-font-mono);
+    font-size: max(0.75rem, calc(12px + var(--touch) / 2));
+    line-height: 1.5;
+    resize: vertical;
+  }
+
+  .service-lines:focus {
+    box-shadow: inset 0 0 0 1.5px var(--sf-text-glacier);
+  }
+}
+
+/* The line with two handles. Its middle goes from half a handle's width to half a handle's width. */
+@layer places {
+  .span-line {
+    --half: 13px;
+    padding: var(--s4) 0 var(--s3);
+    user-select: none;
+  }
+
+  .span-track {
+    position: relative;
+    height: 18px;
+  }
+
+  .span-track::before,
+  .span-lit {
+    content: "";
+    position: absolute;
+    inset: 6px 0;
+    border-radius: 3px;
+    background: color-mix(in srgb, var(--sf-fg) 13%, transparent);
+  }
+
+  .span-lit {
+    left: calc(var(--half) + var(--from) * (100% - 2 * var(--half)));
+    right: calc(var(--half) + (1 - var(--to)) * (100% - 2 * var(--half)));
+    background: linear-gradient(to right, var(--sf-violet), var(--sf-glacier));
+    transition:
+      left var(--spring-time) var(--spring),
+      right var(--spring-time) var(--spring);
+  }
+
+  .span-knob {
+    position: absolute;
+    left: calc(var(--place) * (100% - 2 * var(--half)));
+    width: calc(2 * var(--half));
+    height: 18px;
+    border-radius: 999px;
+    background: #fff;
+    box-shadow: 0 1px 5px var(--shadow);
+    touch-action: none;
+    cursor: grab;
+    transition:
+      left var(--spring-time) var(--spring),
+      scale var(--quick-time) var(--quick);
+  }
+
+  /* A finger takes hold of it from a little beside it. */
+  .span-knob::after {
+    content: "";
+    position: absolute;
+    inset: calc(-7px - var(--touch) / 2);
+  }
+
+  .span-knob:disabled {
+    cursor: default;
+  }
+
+  .span-line[data-held="true"] .span-lit,
+  .span-knob[data-held="true"] {
+    transition-property: scale;
+  }
+
+  .span-knob[data-held="true"] {
+    z-index: 1;
+    scale: 1.14;
+    cursor: grabbing;
+  }
+
+  .span-names {
+    position: relative;
+    height: 14px;
+    margin-top: 7px;
+    color: var(--text-3);
+    font-size: 0.66rem;
+  }
+
+  .span-names span {
+    position: absolute;
+    left: calc(var(--half) + var(--place) * (100% - 2 * var(--half)));
+    translate: -50%;
+    white-space: nowrap;
+  }
+
+  /* Those at the ends stand flush with the line. */
+  .span-names span:first-child {
+    left: 0;
+    translate: 0;
+  }
+
+  .span-names span:last-child {
+    left: auto;
+    right: 0;
+    translate: 0;
+  }
+}
+
+/* What it knows how to do. While a folder is held over them, the sheet takes on its light. */
+@layer places {
+  .known[data-over] {
+    transition: box-shadow var(--quick-time) ease-out;
+  }
+
+  .known[data-over="true"] {
+    box-shadow:
+      inset 0 0 0 2px var(--violet),
+      inset 0 0 70px -24px var(--violet);
+  }
+
+  .skill-words {
+    max-height: min(420px, 56dvh);
+    margin-top: var(--s3);
+    padding: var(--s3) var(--s4);
+    overflow: auto;
+    overscroll-behavior: contain;
+    border-radius: 12px;
+    background: var(--well);
+    font-size: 0.8125rem;
+  }
+
+  .skill-facts {
+    margin-top: var(--s3);
+    overflow-wrap: anywhere;
+  }
+}

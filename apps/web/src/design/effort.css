@@ -1,0 +1,245 @@
+@layer parts {
+  .effort {
+    --tall: 116;
+    --from: calc(var(--tall) * 24px / 116);
+    --rest: calc(var(--tall) * 66px / 116);
+    --small: 15;
+    --large: 27;
+    position: relative;
+    display: grid;
+    container-type: inline-size;
+  }
+
+  .effort[data-narrow] {
+    --tall: 92;
+    --small: 14;
+    --large: 21;
+  }
+
+  .effort-head,
+  .effort-names,
+  .effort-abouts {
+    position: relative;
+    z-index: 2;
+  }
+
+  .effort-head {
+    display: flex;
+    align-items: center;
+    gap: var(--s2);
+    height: 30px;
+    padding-inline: 6px;
+  }
+
+  .effort-head .part-title {
+    padding: 0;
+  }
+
+  .effort-title {
+    margin: 0;
+    font-size: 0.875rem;
+    font-weight: 500;
+  }
+
+  /* What the level is called. It grows with it, and gets the colours of the end. It is set in its
+     largest size, so that nothing around it moves when it grows. */
+  .effort-word {
+    flex: none;
+    font-size: calc(var(--large) * 1px);
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    line-height: 30px;
+    white-space: nowrap;
+    transform-origin: right center;
+    scale: calc((var(--small) + (var(--large) - var(--small)) * var(--far)) / var(--large));
+    transition: scale var(--spring-time) var(--bounce);
+  }
+
+  .effort-word > span {
+    --last: var(--sf-text-ember);
+    display: block;
+    background: linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--sf-text-violet) calc(100% * var(--far)), var(--sf-fg)),
+      color-mix(in srgb, var(--sf-text-pink) calc(100% * var(--far)), var(--sf-fg)),
+      color-mix(in srgb, var(--last) calc(100% * var(--far)), var(--sf-fg))
+    );
+    background-clip: text;
+    color: transparent;
+    transform-origin: right center;
+    animation: word-grows var(--spring-time) var(--bounce) backwards;
+  }
+
+  :root[data-sky="day"] .effort-word > span {
+    --last: var(--sf-text-flare);
+  }
+
+  @keyframes word-grows {
+    from {
+      opacity: 0;
+      scale: 0.7;
+    }
+  }
+
+  .effort-window {
+    --round: 19px;
+    position: relative;
+    z-index: 1;
+    height: calc(var(--tall) * 1px);
+    margin-top: 7px;
+    border-radius: var(--round);
+    background: linear-gradient(90deg, var(--sf-dusk), var(--sf-night));
+    cursor: grab;
+    touch-action: pan-y;
+    user-select: none;
+  }
+
+  .effort[data-narrow] .effort-window {
+    margin-top: 3px;
+  }
+
+  .effort-window[data-held] {
+    cursor: grabbing;
+  }
+
+  .effort-window[aria-disabled="true"] {
+    cursor: default;
+  }
+
+  /* The picture is larger than the window: light spills out of it, and at the end more than light. */
+  .effort-window > canvas {
+    position: absolute;
+    inset: -100px -90px -80px;
+    width: calc(100% + 180px);
+    height: calc(100% + 180px);
+    max-width: none;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--spring-time) ease-out;
+  }
+
+  .effort-window > canvas[data-painted] {
+    opacity: 1;
+  }
+
+  /* A switch of Safari's own that nobody sees, for what a finger feels (`platform/knocks.ts`). It lies
+     over the names too: a press there means the level above it, as anywhere in the window. */
+  .effort-ticks {
+    position: absolute;
+    inset: 0 0 -31px;
+    z-index: 1;
+    overflow: clip;
+  }
+
+  .effort:has(.effort-ticks) > .effort-names {
+    pointer-events: none;
+  }
+
+  .effort-ticks > input {
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    opacity: 0;
+    appearance: none;
+    cursor: inherit;
+    touch-action: none;
+  }
+
+  /* The edge of the glass, where it catches the light. */
+  .effort-window::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    padding: 1px;
+    border-radius: inherit;
+    background: linear-gradient(rgb(255 255 255 / 0.34), rgb(255 255 255 / 0.05) 34%, rgb(255 255 255 / 0.1));
+    mask:
+      linear-gradient(#000 0 0) content-box exclude,
+      linear-gradient(#000 0 0);
+    pointer-events: none;
+  }
+
+  .effort-window:focus-visible {
+    outline: 2px solid var(--sf-glacier);
+    outline-offset: 3px;
+  }
+
+  .effort-names {
+    height: 26px;
+    margin-top: 5px;
+    font-size: 0.75rem;
+  }
+
+  /* Each name stands under its level. */
+  .effort-names > button {
+    position: absolute;
+    left: calc(var(--from) + (100% - var(--from) - var(--rest)) * var(--at));
+    height: 26px;
+    padding-inline: 4px;
+    color: var(--text-3);
+    white-space: nowrap;
+    translate: -50% 0;
+    transition: color var(--hover-time);
+  }
+
+  .effort-names > button[data-chosen] {
+    color: var(--sf-fg);
+    font-weight: 600;
+  }
+
+  .effort-abouts {
+    display: grid;
+    padding: 3px 6px 0;
+  }
+
+  .effort-abouts > p {
+    grid-area: 1 / 1;
+    margin: 0;
+    color: var(--text-2);
+    font-size: 0.8125rem;
+    line-height: 1.45;
+    opacity: 0;
+    transition: opacity 100ms ease-out;
+  }
+
+  .effort-abouts > p[data-shown] {
+    opacity: 1;
+    transition: opacity var(--quick-time) ease-out 60ms;
+  }
+
+  @container (width < 380px) {
+    .effort[data-many] .effort-names > button {
+      padding-inline: 1px;
+      font-size: 0.625rem;
+    }
+  }
+
+  .effort-card {
+    margin-top: var(--s5);
+    padding: 11px 13px 13px;
+  }
+
+  /* The card around it glows while the slider is at its end: a rim, and a wide soft light that lies
+     on everything beside the card. The card itself stays as clear as it is. */
+  .glass:has(.effort) {
+    transition: box-shadow 350ms ease-out;
+  }
+
+  .glass:is(.sheet, .panel-card):has(.effort[data-end]) {
+    --lies:
+      0 0 0 1px color-mix(in srgb, var(--sf-violet) 62%, transparent),
+      0 8px 48px color-mix(in srgb, var(--sf-pink) 36%, transparent),
+      0 0 92px color-mix(in srgb, var(--sf-violet) 40%, transparent);
+    transition-duration: 700ms;
+  }
+
+  /* What comes out of the window isn't cut off by the row that it is in, once that is open. */
+  .folds[data-open="true"] > :has(.effort) {
+    overflow: visible;
+    transition:
+      opacity 260ms ease-out 120ms,
+      overflow 0s var(--fold-time) allow-discrete;
+  }
+}

@@ -315,18 +315,15 @@ async fn it_hears_when_only_the_user_can_help() {
 async fn the_user_decides_about_any_other_folder() {
     let (openai, server) = ready().await;
     let _code = lead(&server).await;
-    let (other, hidden) = (folder(), folder());
-    fs::create_dir(hidden.path().join(&scenario()["folders.photos"])).unwrap();
+    let other = folder();
+    // The user's keys are in there, among all that they have.
+    fs::create_dir(server.user.path().join(".ssh")).unwrap();
     let at = |folder: &TempDir| json!(folder.path().canonicalize().unwrap());
-    let blocked = hidden.path().join(&scenario()["folders.photos"]);
-    server
-        .post("/v1/machine", json!({ "blocked": [blocked] }))
-        .await;
     openai.answers([
         vec![give("say hi")],
         vec![says(&scenario()["chat.on_it"])],
         vec![give("say hi")],
-        vec![give_in(at(&hidden), "say hi")],
+        vec![give_in(at(&server.user), "say hi")],
         vec![give_in(at(&other), "say hi")],
     ]);
     // It doesn't have to ask any longer. But that was never about this folder.
