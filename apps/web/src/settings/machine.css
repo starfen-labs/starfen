@@ -1,0 +1,153 @@
+@layer places {
+  .where {
+    justify-self: start;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    color: var(--sf-text-glacier);
+    font-family: var(--sf-font-mono);
+    font-size: 0.78rem;
+    text-align: start;
+  }
+
+  /* The version, with the aurora in its strokes. The colours move along with the pointer. */
+  .version {
+    --x: 72%;
+    --y: 20%;
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: var(--s5);
+    width: 100%;
+    min-height: 128px;
+    padding: var(--s4) var(--s6);
+    overflow: hidden;
+    text-align: start;
+    transition: scale var(--spring-time) var(--spring);
+  }
+
+  .version:active {
+    scale: 0.985;
+  }
+
+  .version::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(210px circle at var(--x) var(--y), rgb(255 255 255 / 0.12), transparent);
+    pointer-events: none;
+  }
+
+  .version img {
+    border-radius: 14px;
+    box-shadow: 0 6px 16px -4px var(--shadow);
+  }
+
+  .version-words {
+    display: grid;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .version-words small {
+    color: var(--text-2);
+    font-size: 0.75rem;
+    font-weight: 600;
+  }
+
+  .version-words b {
+    background: linear-gradient(90deg, var(--sf-text-violet), var(--sf-text-glacier), var(--sf-text-green), var(--sf-text-pink), var(--sf-text-violet)) var(--x) 0 / 240% 100%;
+    background-clip: text;
+    color: transparent;
+    font-size: 3.125rem;
+    font-weight: 300;
+    letter-spacing: -0.04em;
+    line-height: 1.1;
+  }
+
+  .version-words span {
+    color: var(--text-3);
+    font-size: 0.72rem;
+  }
+
+  .agent-card {
+    margin-top: var(--s3);
+  }
+
+  /* Two switches side by side: the mark for who may give it work, and one for whether it is on at all. */
+  .crew-head {
+    display: flex;
+    align-items: center;
+    padding-inline-end: var(--s4);
+  }
+
+  .agent-switch {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: var(--s4);
+    min-width: 0;
+    padding: var(--s4);
+    text-align: start;
+  }
+
+  .agent-name {
+    font-size: 1rem;
+    font-weight: 600;
+    transition: color var(--quick-time) ease-out;
+  }
+
+  .agent-card[data-off] .agent-name {
+    color: var(--text-2);
+  }
+
+  .agent-switch:not(:disabled):active .mark-tile {
+    scale: 0.9;
+  }
+
+  .agent-rows {
+    padding: 0 var(--s1) var(--s1);
+  }
+
+  .agent-rows .fold-row .folds > * > * {
+    padding-inline-start: var(--s3);
+  }
+
+  .agent-foot {
+    padding: var(--s2);
+  }
+
+  .stepper {
+    display: flex;
+    align-items: center;
+    gap: var(--s2);
+  }
+
+  .stepper b {
+    min-width: 2ch;
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+  }
+
+  /* A folder that work got because it began without one. */
+  .setting.temporary {
+    padding: 10px var(--s4);
+  }
+
+  .temporary > svg {
+    color: var(--word-glacier);
+  }
+
+  .temporary > .grows {
+    display: grid;
+    justify-items: start;
+    min-width: 0;
+  }
+
+  .temporary .row-title {
+    max-width: 100%;
+    color: inherit;
+  }
+
+  .temporary[data-away] > :is(svg, .grows) {
+    color: var(--text-3);
+  }
+}

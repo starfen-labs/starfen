@@ -1,0 +1,429 @@
+/* The first pages: a question, what there is to answer it with, and the button that leads on. */
+@layer places {
+  .arrival {
+    --column: 208px;
+    container: page / size;
+    position: relative;
+    grid-area: 1 / 1 / -1 / -1;
+    min-height: 0;
+  }
+
+  .arrival-page {
+    /* A window with more room than they need keeps them a little above its middle. */
+    --more: max(0px, 100cqh - 664px);
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    height: 100%;
+  }
+
+  .arrival-back {
+    position: absolute;
+    top: 11px;
+    left: var(--s4);
+    z-index: 1;
+    animation: comes-late 250ms ease-out backwards;
+  }
+
+  .arrival-head {
+    display: grid;
+    justify-items: center;
+    gap: var(--s3);
+    padding: calc(46px + var(--more) * 0.3) var(--s6) 0;
+    text-align: center;
+  }
+
+  .arrival-face {
+    display: grid;
+    transition:
+      opacity var(--glide-time) var(--glide),
+      filter var(--glide-time) var(--glide);
+  }
+
+  /* It sleeps for as long as it has nothing to think with. */
+  .arrival-face[data-awake="false"] {
+    opacity: 0.7;
+    filter: saturate(0.5);
+  }
+
+  .arrival-face[data-awake="true"] .own-face {
+    animation: wakes var(--spring-time) var(--bounce) backwards;
+  }
+
+  @keyframes wakes {
+    from {
+      scale: 0.76;
+    }
+  }
+
+  .arrival-words {
+    display: grid;
+    gap: var(--s2);
+    max-width: 560px;
+    animation: arrival-comes var(--glide-time) var(--glide) 110ms backwards;
+  }
+
+  .arrival-words h1 {
+    font-size: clamp(1.5rem, 1.2rem + 1.6vw, 1.875rem);
+    letter-spacing: -0.023em;
+    outline: none;
+  }
+
+  .arrival-words p {
+    color: var(--text-2);
+    font-size: 0.875rem;
+    line-height: 1.5;
+    text-wrap: balance;
+  }
+
+  .arrival-middle {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: safe center;
+    gap: var(--s4);
+    min-height: 0;
+    padding: var(--s5) var(--s6);
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+    animation: arrival-comes var(--glide-time) var(--glide) 150ms backwards;
+  }
+
+  @keyframes arrival-comes {
+    from {
+      opacity: 0;
+      translate: 0 26px;
+    }
+  }
+
+  .arrival-hint {
+    max-width: 560px;
+    text-align: center;
+    text-wrap: balance;
+    transition: opacity var(--quick-time) ease-out;
+  }
+
+  .arrival-hint[data-shown="false"] {
+    opacity: 0;
+  }
+
+  /* There is one of them on a page, so it can be glass that blurs the sky. */
+  .arrival-sheet {
+    --fill: var(--glass-sheet);
+    --round: 22px;
+    display: grid;
+    grid-template-rows: minmax(0, auto);
+    width: min(600px, 100%);
+    min-height: 0;
+  }
+
+  .arrival-sheet[data-slim] {
+    width: min(540px, 100%);
+  }
+
+  .arrival-sheet > .sheet {
+    border-radius: inherit;
+  }
+
+  .arrival-knows {
+    display: grid;
+    gap: var(--s4);
+    width: min(660px, 100%);
+  }
+
+  .arrival-name {
+    --fill: var(--glass-sheet);
+    --round: 22px;
+    width: min(360px, 100%);
+  }
+
+  .arrival-name input {
+    width: 100%;
+    height: 64px;
+    padding: 0 var(--s6);
+    border: 0;
+    background: none;
+    font-size: 1.375rem;
+    font-weight: 600;
+    letter-spacing: -0.014em;
+    text-align: center;
+    outline: none;
+  }
+
+  .arrival .told-groups {
+    max-height: none;
+    overflow: visible;
+    background: none;
+  }
+
+  .provider-marks {
+    display: inline-flex;
+    gap: 7px;
+    vertical-align: middle;
+  }
+
+  /* The agents that are here light up one after the other. */
+  .arrival[data-page="agents"] .mark-tile[data-lit] {
+    animation: lights-up var(--spring-time) var(--bounce) calc(var(--at) * 200ms + 260ms) backwards;
+  }
+
+  @keyframes lights-up {
+    from {
+      box-shadow: 0 0 0 transparent, 0 0 0 transparent, 0 0 0 0 transparent;
+      opacity: 0.45;
+      scale: 0.92;
+    }
+  }
+
+  .mark-column[data-away] > b {
+    color: var(--text-2);
+  }
+
+  .mark-column[data-away] .mark-tile {
+    opacity: 0.4;
+  }
+
+  .mark-stands {
+    display: grid;
+    align-content: start;
+    justify-items: center;
+    gap: var(--s2);
+    min-height: 62px;
+    color: var(--text-2);
+    font-size: 0.8125rem;
+    text-wrap: balance;
+  }
+
+  .mark-stands .dot {
+    display: inline-block;
+    margin-inline-end: 7px;
+    vertical-align: 1px;
+  }
+
+  .mark-kept {
+    color: var(--text-3);
+    font-size: 0.75rem;
+  }
+
+  /* What to type in a terminal. A press takes it along. */
+  .to-type {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    max-width: 100%;
+    min-height: calc(26px + var(--touch));
+    padding: 3px 10px;
+    border-radius: 13px;
+    background: color-mix(in srgb, var(--sf-fg) 9%, transparent);
+    transition: scale var(--spring-time) var(--spring);
+  }
+
+  .to-type:active {
+    scale: 0.95;
+  }
+
+  .to-type code {
+    color: var(--text);
+    font-family: var(--sf-font-mono);
+    font-size: 0.72rem;
+    overflow-wrap: anywhere;
+  }
+
+  .to-type svg {
+    color: var(--text-3);
+  }
+
+  .arrival-foot {
+    display: grid;
+    justify-items: center;
+    padding: 0 var(--s6) calc(22px + var(--more) * 0.14 + var(--edge-bottom));
+  }
+
+  .arrival-foot .wrong-words {
+    max-width: 520px;
+    padding-bottom: var(--s3);
+    text-align: center;
+  }
+
+  .arrival-main {
+    display: grid;
+    min-height: calc(44px + var(--touch));
+  }
+
+  .arrival-main .button {
+    min-width: 192px;
+  }
+
+  .arrival-others {
+    display: flex;
+    gap: var(--s1);
+    min-height: calc(32px + var(--touch));
+    margin-top: var(--s2);
+  }
+
+  .arrival-steps {
+    display: flex;
+    gap: 7px;
+    margin-top: var(--s3);
+  }
+
+  .arrival-steps i {
+    width: 6px;
+    height: 6px;
+    border-radius: 3px;
+    background: color-mix(in srgb, var(--sf-fg) 24%, transparent);
+    transition:
+      width var(--spring-time) var(--spring),
+      background-color var(--quick-time) ease-out;
+  }
+
+  .arrival-steps [data-here] {
+    width: 20px;
+    background: color-mix(in srgb, var(--sf-fg) 85%, transparent);
+  }
+
+  /* A small phone has no room to keep for a button that isn't there. */
+  @container page (height < 800px) {
+    .arrival-main:empty {
+      min-height: 0;
+    }
+  }
+
+  /* On a phone on its side, or over its keyboard, all of a page is scrolled as one. */
+  @container page (height < 540px) {
+    .arrival-page {
+      display: block;
+      overflow: hidden auto;
+      overscroll-behavior: contain;
+    }
+
+    .arrival-head {
+      padding-top: var(--s6);
+    }
+
+    .arrival-face {
+      display: none;
+    }
+
+    .arrival-middle {
+      overflow: visible;
+    }
+  }
+
+  @media (width < 640px) {
+    .arrival {
+      --column: min(108px, (100cqw - 48px) / 3);
+    }
+
+    .arrival-head {
+      padding-inline: var(--s5);
+    }
+
+    .arrival-middle {
+      padding: var(--s5) var(--s4);
+    }
+
+    .arrival-main {
+      width: min(340px, 100%);
+    }
+
+    .arrival .mark-column {
+      font-size: 0.875rem;
+    }
+
+    .to-type {
+      gap: 5px;
+      padding-inline: 8px;
+    }
+  }
+}
+
+@layer moods {
+  :root:is([data-turns="arrival"], [data-turns="arrived"], [data-turns="joined"]) {
+    view-transition-name: none;
+  }
+
+  /* The way in opens until what is behind it is all there is. */
+  :root[data-turns="joined"]:not([data-turned]) .join {
+    view-transition-name: was-sky;
+  }
+
+  /* The question before goes up and out of the way. Whoever is on both pages goes to their new place. */
+  :root[data-turns="arrival"]:not([data-turned]) .arrival-words {
+    view-transition-name: was-question;
+  }
+
+  :root[data-turns="arrival"]:not([data-turned]) .arrival-middle {
+    view-transition-name: was-answers;
+  }
+
+  ::view-transition-old(was-question),
+  ::view-transition-old(was-answers),
+  ::view-transition-old(was-arrival) {
+    animation: arrival-goes 170ms ease-in both;
+  }
+
+  @keyframes arrival-goes {
+    to {
+      opacity: 0;
+      translate: 0 -14px;
+    }
+  }
+
+  :root[data-turns="arrival"] .arrival .mark-tile {
+    view-transition-name: var(--mark);
+    view-transition-class: stands;
+  }
+
+  :root[data-turns="arrival"] .arrival .own-face,
+  :root[data-turns="arrived"]:not([data-turned]) .arrival .own-face,
+  :root[data-turns="arrived"][data-turned] .agent-head .face {
+    view-transition-name: its-face;
+    view-transition-class: stands;
+  }
+
+  ::view-transition-group(*.stands) {
+    animation-duration: var(--glide-time);
+    animation-timing-function: var(--glide);
+  }
+
+  ::view-transition-old(*.stands),
+  ::view-transition-new(*.stands) {
+    width: 100%;
+    height: 100%;
+    animation-duration: 260ms;
+  }
+
+  /* Who has no place on the page is with the Personal Agent, out of sight. */
+  ::view-transition-old(*.stands):only-child {
+    animation: goes-in 240ms ease-in both;
+  }
+
+  ::view-transition-new(*.stands):only-child {
+    animation: comes-out-again var(--spring-time) var(--spring) backwards;
+  }
+
+  @keyframes goes-in {
+    to {
+      opacity: 0;
+      scale: 0.5;
+    }
+  }
+
+  @keyframes comes-out-again {
+    from {
+      opacity: 0;
+      scale: 0.5;
+    }
+  }
+
+  /* After the last one the page is there, and the Personal Agent goes to its place in it. */
+  :root[data-turns="arrived"]:not([data-turned]) .arrival {
+    view-transition-name: was-arrival;
+  }
+
+  :root:is([data-turns="arrived"], [data-turns="joined"]) :is(.bar, .kept[data-at]:not([inert])) {
+    animation:
+      comes var(--glide-time) var(--glide) backwards,
+      arrival-comes var(--glide-time) var(--glide) 120ms backwards;
+  }
+}

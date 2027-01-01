@@ -1,0 +1,148 @@
+/* The search over every page, and the list of keys. */
+@layer places {
+  .search .panel-card {
+    display: grid;
+    grid-template-rows: auto 1fr;
+    overflow: hidden;
+  }
+
+  .search-field {
+    display: flex;
+    align-items: center;
+    gap: var(--s3);
+    padding: 0 var(--s5);
+    height: 58px;
+    border-bottom: 1px solid var(--edge);
+    color: var(--text-2);
+  }
+
+  .search-field input {
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    border: 0;
+    outline: 0;
+    background: none;
+    color: var(--text);
+    font-size: 1.125rem;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+  }
+
+  .search-rows {
+    /* Seven rows and a half, so that it shows there are more. */
+    max-height: min(calc(7.5 * (44px + var(--touch)) + var(--s2)), 60dvh);
+    padding: var(--s2);
+  }
+
+  .search-row {
+    display: flex;
+    align-items: center;
+    gap: var(--s3);
+    width: 100%;
+    height: calc(44px + var(--touch));
+    padding: 0 var(--s4);
+    border-radius: 14px;
+    font-size: 0.875rem;
+    font-weight: 500;
+    text-align: start;
+  }
+
+  .search-row svg {
+    color: var(--text-2);
+  }
+
+  .search-row[aria-selected="true"] {
+    background: var(--chosen);
+  }
+
+  .search-row > .one-line:first-of-type {
+    flex: 0 1 auto;
+  }
+
+  .search-about {
+    flex: 1 1 30%;
+    color: var(--text-3);
+    font-size: 0.75rem;
+    font-weight: 400;
+    text-align: end;
+  }
+
+  .search-row .kbd {
+    margin-inline-start: auto;
+  }
+
+  .search-none {
+    padding: var(--s4);
+  }
+
+  /* On a phone it hangs under the top, clear of the keyboard that comes up. */
+  @media (width < 640px) {
+    .panel.search {
+      align-items: start;
+      padding: calc(var(--edge-top) + var(--s2)) var(--s2) calc(var(--keys) + var(--s2));
+    }
+
+    .search .panel-card {
+      width: 100%;
+      max-height: 100%;
+      margin: 0;
+      padding-bottom: 0;
+      animation-name: comes-out;
+    }
+
+    .search .grip {
+      display: none;
+    }
+  }
+
+  .keys-sheet {
+    padding: var(--s6);
+  }
+
+  .keys-sheet h2 {
+    margin-bottom: var(--s4);
+    font-size: 1.125rem;
+    letter-spacing: -0.01em;
+  }
+
+  .keys-groups {
+    columns: 2;
+    column-gap: var(--s8);
+  }
+
+  .keys-groups section {
+    margin-bottom: var(--s5);
+    break-inside: avoid;
+  }
+
+  .keys-groups h3 {
+    margin-bottom: var(--s1);
+    color: var(--text-3);
+    font-size: 0.72rem;
+    font-weight: 600;
+  }
+
+  .keys-groups dl {
+    margin: 0;
+  }
+
+  .keys-groups dl > div {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--s4);
+    min-height: 30px;
+    font-size: 0.8125rem;
+  }
+
+  .keys-groups dd {
+    margin: 0;
+  }
+
+  @media (width < 640px) {
+    .keys-groups {
+      columns: 1;
+    }
+  }
+}
