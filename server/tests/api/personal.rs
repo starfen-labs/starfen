@@ -367,6 +367,24 @@ async fn each_chatgpt_account_is_a_source_of_its_own() {
 }
 
 #[tokio::test]
+async fn what_came_of_a_call_stays_with_it_if_the_model_counts_from_one_again() {
+    let (openai, server) = ready().await;
+    let lines = ["memory.known", "memory.likes"].map(|line| format!("- {}", &scenario()[line]));
+    for line in &lines {
+        let mut call = calls("memory", "edit", json!({ "file": "USER.md", "new": line }));
+        call["call_id"] = json!("call_0");
+        openai.answers([vec![call], vec![says("Okay.")]]);
+        say(&server, &scenario()["chat.note_this"]).await;
+    }
+    let items = until(&server, |items| items.len() == 7).await;
+    let written = items.iter().filter(|item| item["type"] == "mcp_call");
+    let written: Vec<_> = written
+        .map(|call| call["action"]["changes"][0]["diff"].clone())
+        .collect();
+    assert_eq!(written, lines.map(|line| json!(format!("+{line}"))));
+}
+
+#[tokio::test]
 async fn it_remembers_and_plans() {
     let (openai, server) = ready().await;
     openai.answers([

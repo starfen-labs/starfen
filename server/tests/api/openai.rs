@@ -412,7 +412,7 @@ fn events(items: Vec<Value>, shared: &Shared) -> String {
             return events.concat();
         }
         item["id"] = json!(format!("theirs_{index}"));
-        if item["type"] == "function_call" {
+        if item["type"] == "function_call" && item["call_id"].is_null() {
             item["call_id"] = json!(format!("call_{count}_{index}"));
         }
         let mut begun = item.clone();
