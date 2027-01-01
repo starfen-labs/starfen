@@ -113,6 +113,8 @@ impl Lists for Table {
 
 pub struct Server {
     pub dir: Arc<TempDir>,
+    /// The user's home folder, with nothing in it at first. After a restart it's another one.
+    pub user: TempDir,
     pub working: Arc<Working>,
     pub programs: Table,
     /// A key for a script, which is what a test is.
@@ -190,8 +192,9 @@ impl Server {
         ];
         // Never the user's own.
         let trash = Trash::at(dir.path().join(TRASH));
-        let working = Working::load(agents, store.clone(), dir.path(), trash).unwrap();
-        let working = Arc::new(working);
+        let user = tempfile::tempdir().unwrap();
+        let working = Working::load(agents, store.clone(), dir.path(), user.path(), trash);
+        let working = Arc::new(working.unwrap());
         personal.lead(&working);
         let keys = Keys::open(store.clone(), HERE).unwrap();
         let (_, key) = keys.make("Tests", None, Scopes::all()).unwrap();
@@ -218,6 +221,7 @@ impl Server {
             bearer: format!("Bearer {key}"),
             key,
             dir,
+            user,
             working,
             programs: table,
             personal,

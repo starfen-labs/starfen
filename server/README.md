@@ -8,11 +8,17 @@ You need [Rust](https://rustup.rs). From this folder:
 
 ```sh
 cargo run -- serve    # starts http://127.0.0.1:7827
-cargo run -- open     # opens the playground in your browser, from another terminal
+cargo run -- open     # opens its page in your browser, from another terminal
 cargo run -- pair     # lets another device in: shows a code, then asks you to allow it
 cargo run -- keys     # lists what's let in, and takes it away again
 cargo run -- tailscale on    # with Tailscale: keeps the forward that brings your other devices here
 cargo run -- network on      # without it: lets in devices on the network you're on, unencrypted
+```
+
+The page is [the web client](../apps/web/README.md), which is built on its own. Name what that was built to, and the program brings it along. Without that, the address only says so, all else works, and nothing here needs Node:
+
+```sh
+STARFEN_WEB_DIST=../apps/web/dist cargo run -- serve
 ```
 
 That's a build for developing. For every day, take one with `--release`, which answers several times as fast: `cargo build --release --bin starfen` makes `target/release/starfen`.
@@ -21,7 +27,7 @@ Nothing answers without a [key](#keys). Each device and each script gets its own
 
 If another program has port 7827, Starfen says which one, and stops. It never moves to another port by itself, because devices and forwards know it by that one. `serve --port` gives it another. A program that has the port at every address of a Mac isn't in the way: `127.0.0.1` is still free there, so Starfen starts as usual.
 
-The Personal Agent comes with Starfen, and only needs a model. In the playground, continue with ChatGPT to use the plan you have. Or use another model: with a key from Anthropic or OpenAI, or from any server that speaks OpenAI's Responses API, such as vLLM.
+The Personal Agent comes with Starfen, and only needs a model. In the page, continue with ChatGPT to use the plan you have. Or use another model: with a key from Anthropic or OpenAI, or from any server that speaks OpenAI's Responses API, such as vLLM.
 
 The other agents are programs on your computer. So install Claude Code, Codex, or OpenCode 2, and sign in there first. Starfen never sees that login. It finds them through its `PATH`, and then in the folders where they usually get installed, such as `~/.local/bin`, `/opt/homebrew/bin`, or those of npm, bun, and nvm, because an app or a service starts with a short `PATH`.
 
@@ -54,9 +60,13 @@ Each layer only uses those below it. `tests/layers.rs` checks that.
 | `src/store/` | SQLite. Remembers objects between requests. The tables are in `schema.sql`. |
 | `src/objects/` | The things all layers talk about, and the rules they follow. |
 
-`playground.html` is a client like any other. It only uses the API. Its icons are the brand's own, in `icons/`: `/favicon.svg` and `/favicon.ico` for a browser's tab, and `/apple-touch-icon.png` for a phone's home screen. `/manifest.webmanifest` has the page open there as an app, with all of the site in it, so a browser's bars don't come back. Like the page, they take no key.
+[The web client](../apps/web/README.md) is what the server shows at its address, `/`. It is a client like any other, and only uses the API. `build.rs` takes its files from the folder that `STARFEN_WEB_DIST` names, and `src/api/web.rs` serves them, without a key. What nothing else here has is an address of the web client too, such as `/work`. Only the API keeps what it doesn't have for itself.
 
-A device whose key may only use files, such as "Files only" (`shared:write uploads:write`), gets the files that its key is for, and nothing that it couldn't use. A banner on top says that the page is for trying Starfen out.
+The server knows nothing else of its clients, and they know nothing of its sources. [`lint/`](../lint/) checks that neither names a file of the other.
+
+A browser that opens the address of a file, such as `/shared/trip/plan.txt`, has no key there. It is led to the page that shows files, which has one.
+
+A device whose key may only use files, such as "Files only" (`shared:write uploads:write`), gets the files that its key is for, and nothing that it couldn't use.
 
 ## The path of a request
 
@@ -296,7 +306,7 @@ personal/turn.rs              lets the model see that picture, and the new list
 - **Of yours, only the folders that you choose are in there.** At first, that's the [files that you gave agents](#what-it-keeps), for reading only. Each one is at the same path as on your computer, so a path in a message means the same in there. You can add others, for reading only or also for changing, but none that's blocked, none of Starfen's own, and none inside another. It sees a new list the next time it starts, and new files at once. Lima doesn't check in there who may read what, so whatever runs in there can read all of a folder. In one for reading only, nothing can be changed, not even by an admin. There are no keys and no clipboard of yours. It gets to the internet and to your home network, but not to what only your own computer can reach, such as Starfen itself. Nothing in there can be reached from outside, except the screen.
 - **The agent has no admin rights in there.** It works as the user `agent`. If it needs more software, Starfen installs that, and only by name.
 - **It turns itself off** when nobody used it or watched it for 30 minutes, and no command runs. Files stay. If the user took over and left, the agent gets it back after 10 minutes.
-- **The user chooses how large it is:** processors, memory, and how much its disk can hold. New ones get what's set in the playground's settings, which is what Lima gives at first: up to 4 processors, up to 4 GB of memory, and 40 GB. Each one can have its own, also later. It gets that the next time it starts, and a disk can only grow. They share the processors with your computer. Memory that one used is only given back when it's off, so at most three quarters of it can go to one.
+- **The user chooses how large it is:** processors, memory, and how much its disk can hold. New ones get what's set in the settings, which is what Lima gives at first: up to 4 processors, up to 4 GB of memory, and 40 GB. Each one can have its own, also later. It gets that the next time it starts, and a disk can only grow. They share the processors with your computer. Memory that one used is only given back when it's off, so at most three quarters of it can go to one.
 - **It's copied each day,** at 03:00 unless the user says otherwise, and the copies are kept for 7 days. The newest one always stays. One that's on then is copied once it's off, and one that didn't change isn't copied again. On a Mac, a copy takes no time, and at first hardly any room, because it shares all that's the same with the disk. While it's off, it can go back to any of them. What's on it then is copied first, so that can be undone too. The copies are on the same disk as the computer, so they help when something in there breaks, and not when your own disk does.
 - **Any image for the cloud works,** by its address, if it has `cloud-init` and `bash`. If it has `apt` too, it gets a terminal on a screen.
 
@@ -332,7 +342,7 @@ Nobody has to wait for a command. What it writes goes into a file in that comput
 
 ## Working Agents
 
-Each of them lives in a folder of its own. Nothing else knows any agent by name, not even the playground, and `tests/layers.rs` checks that.
+Each of them lives in a folder of its own. Nothing else knows any agent by name, and `tests/layers.rs` checks that.
 
 ```
 working/
@@ -437,7 +447,7 @@ When the user deletes a conversation with a Working Agent:
 
 ### Work from the Personal Agent
 
-The Personal Agent can have the others do something, in the user's name. Before that, the user decides who takes such work. In the playground, that's in the settings. For other clients, it's `/v1/machine`:
+The Personal Agent can have the others do something, in the user's name. Before that, the user decides who takes such work. In the page, that's in the settings. For other clients, it's `/v1/machine`:
 
 | | |
 | --- | --- |
@@ -446,7 +456,7 @@ The Personal Agent can have the others do something, in the user's name. Before 
 | `at_once` | How much of it can go on at the same time. |
 | `others` | Agents that are there too, but that Starfen can't run yet. |
 
-`/v1/machine` also has things that aren't about agents. `workspaces` says whether [the folders that Starfen made](#what-it-keeps) go by themselves, with `on`, and after how many `keep_days` that nobody used them. `shared` and `blocked` are about [files](#files), and `home` is the user's own folder. `time_zone` is where the user is, such as `Asia/Taipei`. Without it, or with `null`, it's that of this computer, in `host_time_zone`. All agents follow it, and so do the daily copies. `tailscale` and `network` are the two ways in for other devices, [through Tailscale](#through-tailscale) and [on the local network](#on-the-local-network): what the user wants in `on`, and how it is right now. `computers` has the `size` of new ones, between `smallest` and `largest`, and when they're copied, in `backups`: whether that's `on`, `at` what time, and for how many `keep_days`. What the Personal Agent knows is copied by the same.
+`/v1/machine` also has things that aren't about agents. `workspaces` says whether [the folders that Starfen made](#what-it-keeps) go by themselves, with `on`, and after how many `keep_days` that nobody used them. `shared` is about [files](#files), and `home` is the user's own folder. `time_zone` is where the user is, such as `Asia/Taipei`. Without it, or with `null`, it's that of this computer, in `host_time_zone`. All agents follow it, and so do the daily copies. `tailscale` and `network` are the two ways in for other devices, [through Tailscale](#through-tailscale) and [on the local network](#on-the-local-network): what the user wants in `on`, and how it is right now. `computers` has the `size` of new ones, between `smallest` and `largest`, and when they're copied, in `backups`: whether that's `on`, `at` what time, and for how many `keep_days`. What the Personal Agent knows is copied by the same.
 
 This is what happens when the user says "Have Claude Code fix the form in the shop":
 
@@ -541,7 +551,7 @@ A client knows its own number, and the oldest server that it works with. If the 
 
 The first two speak [WebDAV](https://www.rfc-editor.org/rfc/rfc4918), and take a key. `PROPFIND` lists a folder, `MOVE` gives something another name or place, and `OPTIONS` says whether something can be changed. `PUT` takes `If-Match`, so nobody overwrites what they haven't seen. `DELETE` takes files, and folders with nothing in them. Addresses with `..` in them lead nowhere. The Finder can't connect yet, because it can't send a key, and it would need locks to change something.
 
-The user decides about both in `/v1/machine`. `shared` is the folder, or `null`. `blocked` has what no client gets to see, not even in the shared folder. At first, that's where people and programs have their keys, and what browsers, mail, and messages keep. With `null`, it's that again. Starfen's own keys are always blocked. Agents have permissions of their own, so none of this is about them.
+The user chooses the shared folder in `/v1/machine`: `shared` is its path, or `null`. Some places are blocked, so no client gets to see them, not even in the shared folder: where people and programs have their keys, what browsers, mail, and messages keep, and Starfen's own keys. No setting opens them. Agents have permissions of their own, so none of this is about them.
 
 In a browser, such an address opens the page that shows files, and it can be a bookmark. But a browser can't send a key when it loads a picture or another page. So the client asks for a link to that file, and gets one that opens no more than the folder it belongs to. A link is for that very folder: if the folder goes elsewhere, or something else takes its place, the link leads nowhere.
 
@@ -721,7 +731,7 @@ Everything is in `~/.starfen`, or in `$STARFEN_HOME` if you set it. Only you can
 | `open.html` | What `starfen open` shows the browser. Its code is good once, for a minute. |
 | `tailscale.json` | Whether Starfen keeps [Tailscale's forward](#through-tailscale) to itself, and which forward it set, so that it never takes away another one. |
 | `network.json` | Whether devices on [the local network](#on-the-local-network) get in, and on which networks: of each, its router's address and that of its network card. |
-| `machine.json` | What you decided about the agents on this computer, and its files, and your time zone. Change it in the playground, because Starfen only reads it when it starts. |
+| `machine.json` | What you decided about the agents on this computer, and its files, and your time zone. Change it in a client, because Starfen only reads it when it starts. |
 | `workspaces/` | Folders for conversations that didn't choose one. `workspaces.json` has those that you want to keep, and where the others are in the Trash. |
 | `files/` | What you gave agents, in a folder for each day, with their own names. Another one with the same name that day gets a number, as in `Prices 2.xlsx`. Nothing is overwritten, so a message always means the file it meant. You can rename and move them in there, and Starfen finds them again. Once you delete the last conversation that has one, it [goes to the Trash](#what-goes-with-a-conversation). Its computers see this folder, for reading only. |
 | `USER.md` | Who you are, for all Personal Agents that will be there. |
@@ -730,7 +740,7 @@ Everything is in `~/.starfen`, or in `$STARFEN_HOME` if you set it. Only you can
 | `agents/personal/` | `settings.json`, `automations.json`, `skills.json` with how often each skill was used, and `mcp.json` with the services you connected. The agent has no way to change its settings or services. |
 | `agents/personal/backups/` | What it knew on each of the last days: a folder for every copy, called by when it was taken, with `USER.md` in it too. To take a change back, put a file from there in the place of the one in `home/`. |
 | `agents/codex/homes` | Other folders where a Codex keeps its threads, one in each line, such as those of an app that has one for each account. Starfen finds them while a Codex runs there, and conversations can go on there later. |
-| `computers/` | `computers.json` lists them, and `settings.json` has what you decided about all of them. `images/` has what they began with, `lima/` their disks, and `backups/` their copies. Delete them in the playground, and not here. |
+| `computers/` | `computers.json` lists them, and `settings.json` has what you decided about all of them. `images/` has what they began with, `lima/` their disks, and `backups/` their copies. Delete them in a client, and not here. |
 | `providers.json`, `secrets.json` | Where models come from, and the keys and tokens for them. `models.json` only remembers what they offer. |
 
 It takes no more room than that needs:

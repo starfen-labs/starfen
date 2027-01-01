@@ -71,6 +71,8 @@ pub struct Working {
     store: Arc<Store>,
     /// Holds everything that Starfen keeps.
     home: PathBuf,
+    /// The user's home folder.
+    user: PathBuf,
     machine: Mutex<Machine>,
     responses: Responses,
     /// By the IDs of their conversations.
@@ -86,11 +88,12 @@ pub struct Working {
 }
 
 impl Working {
-    /// `home` is the folder that holds everything Starfen keeps.
+    /// `home` is the folder that holds everything Starfen keeps, and `user` the user's own.
     pub fn load(
         agents: Vec<Arc<dyn Agent>>,
         store: Arc<Store>,
         home: &Path,
+        user: &Path,
         trash: Trash,
     ) -> Result<Self> {
         let machine: Machine = load(&home.join(MACHINE))?;
@@ -104,6 +107,7 @@ impl Working {
             workspaces: Workspaces::load(home, trash)?,
             store,
             home: home.into(),
+            user: user.into(),
             machine: Mutex::new(machine),
             responses: Responses::default(),
             sessions: Mutex::default(),
@@ -160,8 +164,7 @@ impl Working {
             "at_once": machine.at_once,
             "workspaces": machine.workspaces,
             "shared": machine.shared,
-            "blocked": self.blocked(),
-            "home": env::home_dir(),
+            "home": self.user,
             "time_zone": machine.time_zone,
             "host_time_zone": host_zone(),
         })

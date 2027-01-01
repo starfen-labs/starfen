@@ -51,7 +51,7 @@ enum Command {
         #[arg(long, env = "STARFEN_PORT", default_value_t = DEFAULT_PORT)]
         port: u16,
     },
-    /// Open the playground in a browser on this computer
+    /// Open Starfen in a browser on this computer
     Open,
     /// Let another device in: shows a code for it, then asks you to allow it
     Pair {
@@ -148,6 +148,7 @@ async fn serve(home: &Home, port: u16) -> Result<()> {
         agents,
         store.clone(),
         home.folder(),
+        &env::home_dir().unwrap_or_default(),
         Trash::of_user(),
     )?);
     personal.lead(&working);

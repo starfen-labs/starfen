@@ -31,6 +31,7 @@ mod skills;
 mod states;
 mod tailscale;
 mod uploads;
+mod web;
 mod workspaces;
 
 use std::{fs, sync::Arc};

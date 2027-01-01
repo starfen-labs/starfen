@@ -83,7 +83,6 @@ fn an_agent_is_only_known_by_name_in_its_own_folder() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let agents = root.join("src/working/agents");
     let mut files = rust_files(&root.join("src"));
-    files.push(root.join("playground.html"));
     files.retain(|file| *file != agents.join("mod.rs"));
     for entry in fs::read_dir(&agents).unwrap() {
         let folder = entry.unwrap().path();

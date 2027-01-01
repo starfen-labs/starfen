@@ -49,7 +49,7 @@ impl Home {
         self.0.join("starfen.sock")
     }
 
-    /// A file that opens the playground with a pairing code. Not a command line argument, which
+    /// A file that opens Starfen's page with a pairing code. Not a command line argument, which
     /// every user of this computer could read. The code works once, for a minute.
     pub fn door(&self, link: &str) -> Result<PathBuf> {
         let path = self.0.join("open.html");

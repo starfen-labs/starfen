@@ -116,34 +116,6 @@ async fn a_long_answer_is_compressed_for_whoever_reads_that() {
     assert!(!short.contains_key(header::CONTENT_ENCODING));
 }
 
-/// It's all in one file, and a phone that is on its way reads it as well.
-#[tokio::test]
-async fn the_page_for_a_browser_is_compressed_too() {
-    let server = Server::start();
-    // A browser that opens the address of a folder has no key there.
-    for path in ["/", "/shared/"] {
-        let reads = [("accept", "text/html"), ("accept-encoding", "gzip")];
-        let (_, _, plain) = server.bytes_for("GET", path, &reads[..1]).await;
-        let (status, headers, small) = server.bytes_for("GET", path, &reads).await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(headers[header::CONTENT_ENCODING], "gzip");
-        // The scripts in it may only run this time, so nobody keeps it.
-        assert_eq!(headers[header::CACHE_CONTROL], "no-store");
-        assert!(!headers.contains_key(header::ETAG));
-        assert!(
-            small.len() * 3 < plain.len(),
-            "{} of {}",
-            small.len(),
-            plain.len()
-        );
-        let mut whole = String::new();
-        GzDecoder::new(&small[..])
-            .read_to_string(&mut whole)
-            .unwrap();
-        assert!(whole.ends_with("</html>\n") && whole.len() == plain.len());
-    }
-}
-
 /// A folder can hold thousands of files, and its list says much the same about each.
 #[tokio::test]
 async fn the_list_of_a_folder_is_compressed_too() {
