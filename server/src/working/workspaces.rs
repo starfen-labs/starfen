@@ -2,7 +2,6 @@
 //! nobody used one for some days, it goes to the user's Trash, and comes back if its work goes on.
 
 use std::{
-    cmp::Reverse,
     collections::{BTreeMap, BTreeSet, HashSet},
     fs,
     os::unix::fs::MetadataExt,
@@ -252,7 +251,7 @@ impl Working {
         &self.workspaces.trash
     }
 
-    /// Those with something in them, the one that was used last first.
+    /// Those with something in them, the one that was used last at the end.
     pub async fn own_workspaces(self: &Arc<Self>) -> Result<Vec<Workspace>> {
         let (working, used) = (self.clone(), self.in_use().await);
         spawn_blocking(move || {
@@ -263,7 +262,7 @@ impl Working {
             all.dedup();
             let all = all.iter().map(|id| working.workspace_of(id, &used));
             let mut all: Vec<_> = all.filter_map(Result::transpose).collect::<Result<_>>()?;
-            all.sort_by_key(|one| Reverse(one.last_active_at));
+            all.sort_by_key(|one| one.last_active_at);
             Ok(all)
         })
         .await?
